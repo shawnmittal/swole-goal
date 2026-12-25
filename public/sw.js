@@ -1,5 +1,17 @@
-const CACHE_NAME = "swole-goal-v3";
-const SHELL_ASSETS = ["/", "/lift", "/plans", "/progress", "/sobriety", "/coach", "/settings", "/manifest.json", "/icon.svg"];
+const CACHE_NAME = "swole-goal-v4";
+const SHELL_ASSETS = [
+  "/",
+  "/lift",
+  "/plans",
+  "/progress",
+  "/sobriety",
+  "/coach",
+  "/settings",
+  "/manifest.json",
+  "/icon.svg",
+  "/apple-touch-icon.png",
+  "/icon-192.png",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
