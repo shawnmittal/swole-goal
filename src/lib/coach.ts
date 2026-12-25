@@ -22,6 +22,12 @@ import {
   type WorkoutTemplate,
 } from "@/db/schema";
 import {
+  computeAdaptiveTdee as computeCanonicalAdaptiveTdee,
+  getCalorieFloor,
+  TDEE_MAX_WEEKLY_CALORIE_CHANGE,
+  type AdaptiveTdeeResult,
+} from "@/lib/body-comp";
+import {
   daysBetweenLocalDates,
   displayWeightNumber,
   getLocalDateString,
@@ -409,79 +415,85 @@ export const WeeklyCheckInSchema = z.object({
 
 export type WeeklyCheckIn = z.infer<typeof WeeklyCheckInSchema>;
 
-export const MIN_TARGET_CALORIES = 1400;
-export const MAX_WEEKLY_CALORIE_CHANGE = 150;
+export const MIN_TARGET_CALORIES = 1200;
+export const MAX_WEEKLY_CALORIE_CHANGE = TDEE_MAX_WEEKLY_CALORIE_CHANGE;
 
-const KCAL_PER_KG = 7700;
-const TDEE_SMOOTHING = 0.25;
-// Below this a day is almost certainly a partial log, which would drag TDEE down.
 const MIN_COMPLETE_DAY_KCAL = 800;
 
 /**
- * Rolling expenditure from logged intake and trend weight over the last 14 finished days
- * (today is excluded because its food log is still open). `estimatedTdeeKcal` is null unless
- * there are 10+ logged days and 4+ weigh-ins spanning at least a week.
+ * Unified weekly check-in stats backed by the single canonical `computeAdaptiveTdee()`
+ * implementation in `src/lib/body-comp.ts`, so Progress and Coach never disagree.
  */
-export async function computeAdaptiveTdee(today: string, goal: GoalPeriod | null) {
-  const days = await db
-    .select()
-    .from(dailySummaries)
-    .where(
-      and(
-        gte(dailySummaries.localDate, shiftLocalDate(today, -14)),
-        lte(dailySummaries.localDate, shiftLocalDate(today, -1))
+export async function computeAdaptiveTdee(today: string, _goal: GoalPeriod | null) {
+  const [canonical, days] = await Promise.all([
+    computeCanonicalAdaptiveTdee(),
+    db
+      .select()
+      .from(dailySummaries)
+      .where(
+        and(
+          gte(dailySummaries.localDate, shiftLocalDate(today, -14)),
+          lte(dailySummaries.localDate, shiftLocalDate(today, -1))
+        )
       )
-    )
-    .orderBy(asc(dailySummaries.localDate));
+      .orderBy(asc(dailySummaries.localDate)),
+  ]);
 
   const logged = days.filter((d) => d.calories >= MIN_COMPLETE_DAY_KCAL);
-  const weighed = days.filter((d) => d.trendWeightKg != null);
-  const avg = (pick: (d: (typeof days)[number]) => number) =>
+  const avgProteinG =
     logged.length > 0
-      ? Math.round(logged.reduce((sum, d) => sum + pick(d), 0) / logged.length)
+      ? Math.round(logged.reduce((sum, d) => sum + d.proteinG, 0) / logged.length)
       : null;
 
-  const avgCalories = avg((d) => d.calories);
-  const first = weighed[0];
-  const last = weighed[weighed.length - 1];
-  const span = first && last ? daysBetweenLocalDates(first.localDate, last.localDate) : 0;
-  const dailyDeltaKg = span > 0 ? (last.trendWeightKg! - first.trendWeightKg!) / span : null;
-
-  let estimatedTdeeKcal: number | null = null;
-  if (logged.length >= 10 && weighed.length >= 4 && span >= 7 && avgCalories && dailyDeltaKg != null) {
-    const raw = avgCalories - dailyDeltaKg * KCAL_PER_KG;
-    const prior = goal?.estimatedTdeeKcal ?? raw;
-    estimatedTdeeKcal = Math.round(prior + TDEE_SMOOTHING * (raw - prior));
-  }
-
   return {
-    loggedDays: logged.length,
-    weighIns: weighed.length,
-    avgCalories,
-    avgProteinG: avg((d) => d.proteinG),
-    weeklyTrendDeltaKg: dailyDeltaKg == null ? null : Math.round(dailyDeltaKg * 7 * 100) / 100,
+    loggedDays: canonical.loggedDaysCount,
+    weighIns: canonical.weighInCount,
+    avgCalories: canonical.avgIntakeKcal,
+    avgProteinG,
+    weeklyTrendDeltaKg: canonical.weeklyRateKg,
     workoutsCompleted: days.filter((d) => d.workoutCompleted).length,
     alcoholFreeDays: days.filter((d) => d.alcoholFree).length,
     daysTracked: days.length,
-    estimatedTdeeKcal,
+    estimatedTdeeKcal: canonical.estimatedTdeeKcal,
+    hasEnoughData: canonical.hasEnoughData,
+    calorieFloor: canonical.calorieFloor,
+    goalId: canonical.goalId,
+    recommendedCalories: canonical.recommendedCalories,
   };
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 /**
- * Enforces the safety rails on Gemini's proposal: calories move at most ±150 kcal and never
- * below 1400, and carbs/fat are reconciled so the macros add up to the calorie target.
+ * Enforces deterministic safety rails on Gemini's proposal:
+ * - If data is insufficient, holds current targets strictly unchanged.
+ * - Otherwise moves calories at most ±150 kcal and never below the sex-aware floor.
+ * - Reconciles macros to match the calorie target.
  */
 export function clampWeeklyCheckIn(
   review: WeeklyCheckIn,
   goal: GoalPeriod | null,
-  computedTdee: number | null
+  tdee: Pick<AdaptiveTdeeResult, "hasEnoughData" | "estimatedTdeeKcal" | "calorieFloor">
 ): WeeklyCheckIn {
   const current = goal?.targetCalories ?? 2200;
   const currentProtein = goal?.targetProteinG ?? 180;
+  const currentCarbs = goal?.targetCarbsG ?? 210;
+  const currentFat = goal?.targetFatG ?? 70;
+
+  if (!tdee.hasEnoughData) {
+    return {
+      ...review,
+      estimatedTdeeKcal: Math.round(goal?.estimatedTdeeKcal ?? review.estimatedTdeeKcal),
+      recommendedCalories: current,
+      recommendedProteinG: currentProtein,
+      recommendedCarbsG: currentCarbs,
+      recommendedFatG: currentFat,
+    };
+  }
+
+  const floor = tdee.calorieFloor ?? getCalorieFloor(null);
   const calories = Math.max(
-    MIN_TARGET_CALORIES,
+    floor,
     Math.round(
       clamp(
         review.recommendedCalories,
@@ -501,9 +513,8 @@ export function clampWeeklyCheckIn(
 
   return {
     ...review,
-    // Measured expenditure beats the model's guess; without enough data, hold the prior estimate.
     estimatedTdeeKcal: Math.round(
-      computedTdee ?? goal?.estimatedTdeeKcal ?? review.estimatedTdeeKcal
+      tdee.estimatedTdeeKcal ?? goal?.estimatedTdeeKcal ?? review.estimatedTdeeKcal
     ),
     recommendedCalories: calories,
     recommendedProteinG: protein,

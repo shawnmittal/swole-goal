@@ -13,6 +13,7 @@ import {
 } from "@/lib/ai";
 import { isValidLocalDate } from "@/lib/sobriety";
 import { generateId } from "@/lib/utils";
+import { maybePruneAbandonedUploads } from "@/lib/uploads";
 
 export const MealTypeSchema = z.enum(["breakfast", "lunch", "dinner", "snack", "drink"]);
 export const MealInputModeSchema = z.enum(["photo", "label_photo", "text", "voice", "saved_meal"]);
@@ -95,6 +96,7 @@ export function getMacroSanityWarning(totals: MealTotals): string | null {
 }
 
 export async function saveMealImage(buffer: Buffer): Promise<string> {
+  void maybePruneAbandonedUploads();
   const filename = `${generateId("meal")}.webp`;
   const webp = await sharp(buffer)
     .rotate() // bake in EXIF orientation before metadata is stripped

@@ -18,6 +18,7 @@ import {
   type FitProfileScreenshotResult,
 } from "@/lib/ai";
 import { recomputeDailySummary } from "@/lib/daily-summary";
+import { deleteUploadIfUnreferenced, maybePruneAbandonedUploads } from "@/lib/uploads";
 import {
   daysBetweenLocalDates,
   generateId,
@@ -67,6 +68,7 @@ export async function getUserContext(): Promise<{
 // ---------------------------------------------------------------------------
 
 export async function saveScaleImage(buffer: Buffer): Promise<string> {
+  void maybePruneAbandonedUploads();
   const filename = `${generateId("scale")}.webp`;
   const dir = path.join(getUploadsDir(), "scales");
   const webp = await sharp(buffer)
@@ -387,7 +389,7 @@ export async function upsertBodyMeasurement(input: MeasurementInput): Promise<Bo
     imagePath: input.imagePath,
   };
 
-  const { id, previousDate } = db.transaction((tx) => {
+  const { id, previousDate, replacedImagePath } = db.transaction((tx) => {
     let existing: BodyMeasurement | undefined;
     let matchedExternalId = false;
 
@@ -408,10 +410,20 @@ export async function upsertBodyMeasurement(input: MeasurementInput): Promise<Bo
         .where(eq(bodyMeasurements.localDate, localDate))
         .all()
         .filter((m) => {
-          if (distance(m) <= MERGE_WINDOW_MS) return true;
-          if (incomingIsMorning && isMorning(m.measuredAt, timezone)) return true;
+          // Never collapse two records that carry distinct non-empty external IDs.
+          if (input.externalId && m.externalId && input.externalId !== m.externalId) {
+            return false;
+          }
+          const isComplementarySource = input.source !== m.source;
           const hasScreenshot = input.source === "ai_screenshot" || m.source === "ai_screenshot";
-          return hasScreenshot && Math.abs(m.weightKg - input.weightKg) <= 0.06;
+          // Complementary sources (e.g. Fit Profile screenshot enriching Apple Health) can merge same morning or same weight.
+          if (isComplementarySource) {
+            if (distance(m) <= MERGE_WINDOW_MS) return true;
+            if (incomingIsMorning && isMorning(m.measuredAt, timezone)) return true;
+            return hasScreenshot && Math.abs(m.weightKg - input.weightKg) <= 0.06;
+          }
+          // Same source without distinct external IDs only merges within the short duplicate window.
+          return !input.externalId && !m.externalId && distance(m) <= MERGE_WINDOW_MS;
         })
         .sort((a, b) => distance(a) - distance(b))[0];
     }
@@ -428,7 +440,7 @@ export async function upsertBodyMeasurement(input: MeasurementInput): Promise<Bo
           ...metrics,
         })
         .run();
-      return { id: newId, previousDate: null };
+      return { id: newId, previousDate: null, replacedImagePath: null };
     }
 
     const patch = Object.fromEntries(
@@ -443,10 +455,15 @@ export async function upsertBodyMeasurement(input: MeasurementInput): Promise<Bo
     if ((SOURCE_RANK[input.source] ?? 0) > (SOURCE_RANK[existing.source] ?? 0)) {
       patch.source = input.source;
     }
+    const replacedImagePath =
+      patch.imagePath && existing.imagePath && patch.imagePath !== existing.imagePath
+        ? existing.imagePath
+        : null;
     tx.update(bodyMeasurements).set(patch).where(eq(bodyMeasurements.id, existing.id)).run();
-    return { id: existing.id, previousDate: existing.localDate };
+    return { id: existing.id, previousDate: existing.localDate, replacedImagePath };
   });
 
+  if (replacedImagePath) await deleteUploadIfUnreferenced(replacedImagePath);
   await recomputeAllTrendWeights();
   await recomputeDailySummary(localDate);
   if (previousDate && previousDate !== localDate) await recomputeDailySummary(previousDate);
@@ -459,8 +476,9 @@ export async function deleteBodyMeasurement(id: string): Promise<boolean> {
   const [deleted] = await db
     .delete(bodyMeasurements)
     .where(eq(bodyMeasurements.id, id))
-    .returning({ localDate: bodyMeasurements.localDate });
+    .returning({ localDate: bodyMeasurements.localDate, imagePath: bodyMeasurements.imagePath });
   if (!deleted) return false;
+  await deleteUploadIfUnreferenced(deleted.imagePath);
   await recomputeAllTrendWeights();
   await recomputeDailySummary(deleted.localDate);
   return true;
@@ -528,10 +546,18 @@ export interface AdaptiveTdeeResult {
   trendDeltaKg14d: number | null;
   estimatedTdeeKcal: number | null;
   currentTargetCalories: number;
+  calorieFloor: number;
+  goalId: string | null;
   recommendedCalories: number | null;
   weeklyRateKg: number | null;
   explanation: string;
 }
+
+export function getCalorieFloor(biologicalSex: string | null | undefined): number {
+  return biologicalSex === "female" ? 1200 : 1500;
+}
+
+export const TDEE_MAX_WEEKLY_CALORIE_CHANGE = MAX_WEEKLY_CALORIE_CHANGE;
 
 /** `goals` sorted by effectiveFrom then createdAt, ascending. */
 export function goalForDate(goals: GoalPeriod[], localDate: string): GoalPeriod | undefined {
@@ -546,6 +572,7 @@ export async function computeAdaptiveTdee(): Promise<AdaptiveTdeeResult> {
   const { timezone, unitSystem, biologicalSex } = await getUserContext();
   const today = getLocalDateString(new Date(), timezone);
   const windowStart = shiftLocalDate(today, -TDEE_WINDOW_DAYS);
+  const windowEnd = shiftLocalDate(today, -1);
 
   const [goals, days, measurements] = await Promise.all([
     db.select().from(goalPeriods).orderBy(asc(goalPeriods.effectiveFrom), asc(goalPeriods.createdAt)),
@@ -556,18 +583,19 @@ export async function computeAdaptiveTdee(): Promise<AdaptiveTdeeResult> {
       .where(
         and(
           gte(dailySummaries.localDate, windowStart),
-          lte(dailySummaries.localDate, shiftLocalDate(today, -1)),
+          lte(dailySummaries.localDate, windowEnd),
           gte(dailySummaries.calories, TDEE_MIN_COMPLETE_DAY_KCAL)
         )
       ),
-    // One extra week, so the trend can start from a weigh-in just before the window.
+    // One extra week before the window so trend can start from a baseline weigh-in just before it.
+    // Excludes today so intake and weigh-in windows align strictly on completed days.
     db
       .select()
       .from(bodyMeasurements)
       .where(
         and(
           gte(bodyMeasurements.localDate, shiftLocalDate(windowStart, -7)),
-          lte(bodyMeasurements.localDate, today)
+          lte(bodyMeasurements.localDate, windowEnd)
         )
       )
       .orderBy(asc(bodyMeasurements.measuredAt)),
@@ -575,15 +603,27 @@ export async function computeAdaptiveTdee(): Promise<AdaptiveTdeeResult> {
 
   const goal = goalForDate(goals, today);
   const currentTargetCalories = goal?.targetCalories ?? 2200;
+  const calorieFloor = getCalorieFloor(biologicalSex);
   const loggedDaysCount = days.length;
-  const inWindow = measurements.filter((m) => m.localDate >= windowStart);
-  const weighInCount = inWindow.length;
+
+  // Deduplicate to one daily sample (latest weigh-in per localDate) so multiple weigh-ins in one
+  // day cannot artificially satisfy the minimum weigh-in day requirement.
+  const dailyWeighIns = new Map<string, BodyMeasurement>();
+  for (const m of measurements) {
+    dailyWeighIns.set(m.localDate, m);
+  }
+  const orderedDaily = [...dailyWeighIns.values()].sort((a, b) =>
+    a.localDate.localeCompare(b.localDate)
+  );
+  const inWindowDaily = orderedDaily.filter((m) => m.localDate >= windowStart);
+  const weighInCount = inWindowDaily.length;
   const avgIntakeKcal = loggedDaysCount
     ? Math.round(days.reduce((sum, d) => sum + d.calories, 0) / loggedDaysCount)
     : null;
 
-  const baseline = measurements.filter((m) => m.localDate <= windowStart).at(-1) ?? inWindow[0];
-  const current = inWindow.at(-1);
+  const baseline =
+    orderedDaily.filter((m) => m.localDate <= windowStart).at(-1) ?? inWindowDaily[0];
+  const current = inWindowDaily.at(-1);
   const spanDays =
     baseline && current ? daysBetweenLocalDates(baseline.localDate, current.localDate) : 0;
   const dailyDeltaKg =
@@ -599,6 +639,8 @@ export async function computeAdaptiveTdee(): Promise<AdaptiveTdeeResult> {
     avgIntakeKcal,
     trendDeltaKg14d: dailyDeltaKg == null ? null : round(dailyDeltaKg * TDEE_WINDOW_DAYS, 2),
     currentTargetCalories,
+    calorieFloor,
+    goalId: goal?.id ?? null,
     weeklyRateKg: dailyDeltaKg == null ? null : round(dailyDeltaKg * 7, 2),
   };
 
@@ -613,7 +655,7 @@ export async function computeAdaptiveTdee(): Promise<AdaptiveTdeeResult> {
     const weighLeft = TDEE_REQUIRED_WEIGH_INS - weighInCount;
     const needs = [
       foodLeft > 0 && `${foodLeft} more full food-log day${foodLeft === 1 ? "" : "s"}`,
-      weighLeft > 0 && `${weighLeft} more weigh-in${weighLeft === 1 ? "" : "s"}`,
+      weighLeft > 0 && `${weighLeft} more weigh-in day${weighLeft === 1 ? "" : "s"}`,
     ].filter(Boolean);
     return {
       ...shared,
@@ -632,12 +674,11 @@ export async function computeAdaptiveTdee(): Promise<AdaptiveTdeeResult> {
 
   const targetWeeklyKg = goal?.targetWeeklyWeightDeltaKg ?? 0;
   const idealCalories = estimatedTdeeKcal + (targetWeeklyKg * KCAL_PER_KG) / 7;
-  const floor = biologicalSex === "female" ? 1200 : 1500;
   const capped = Math.min(
     currentTargetCalories + MAX_WEEKLY_CALORIE_CHANGE,
     Math.max(currentTargetCalories - MAX_WEEKLY_CALORIE_CHANGE, idealCalories)
   );
-  const rounded = Math.max(floor, Math.round(capped / 10) * 10);
+  const rounded = Math.max(calorieFloor, Math.round(capped / 10) * 10);
   // Differences this small are within logging error, so keep the current target.
   const recommendedCalories =
     Math.abs(rounded - currentTargetCalories) < 25 ? currentTargetCalories : rounded;

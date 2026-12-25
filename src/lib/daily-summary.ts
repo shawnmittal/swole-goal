@@ -63,17 +63,18 @@ export async function recomputeDailySummary(localDate: string) {
     ? Math.round((alcSettings.baselineDrinksPerWeek * alcSettings.avgKcalPerDrink) / 7)
     : 0;
   const isAfterStart = !alcSettings || localDate >= alcSettings.sobrietyStartDate;
+  // Keep signed daily net savings so summing across days matches cumulative sobriety savings.
   const netMoneySavedCents = isAfterStart
-    ? Math.max(0, dailyBaselineSpend - (alcLog?.spendCents ?? 0))
+    ? dailyBaselineSpend - (alcLog?.spendCents ?? 0)
     : 0;
   const emptyKcalAvoided = isAfterStart
-    ? Math.max(0, dailyBaselineKcal - (alcLog?.calories ?? 0))
+    ? dailyBaselineKcal - (alcLog?.calories ?? 0)
     : 0;
 
-  const completedWorkouts = dayWorkouts.filter((w) => Boolean(w.endedAt) || w.totalVolumeKg > 0);
+  const completedWorkouts = dayWorkouts.filter((w) => Boolean(w.endedAt));
   const workoutCompleted = completedWorkouts.length > 0;
   const workoutVolumeKg = Math.round(
-    dayWorkouts.reduce((sum, w) => sum + (w.totalVolumeKg || 0), 0) * 10
+    completedWorkouts.reduce((sum, w) => sum + (w.totalVolumeKg || 0), 0) * 10
   ) / 10;
 
   const latestMeasurement = dayMeasurements[0];

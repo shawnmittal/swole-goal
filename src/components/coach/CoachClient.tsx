@@ -417,11 +417,12 @@ function CheckInPanel() {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          baseGoalId: result.current?.goalId ?? null,
           targetCalories: review.recommendedCalories,
           targetProteinG: review.recommendedProteinG,
           targetCarbsG: review.recommendedCarbsG,
           targetFatG: review.recommendedFatG,
-          estimatedTdeeKcal: review.estimatedTdeeKcal,
+          measuredTdeeKcal: result.data.measuredTdeeKcal ?? null,
           notes: `Weekly check-in: ${review.rationale}`.slice(0, 4000),
         }),
       });

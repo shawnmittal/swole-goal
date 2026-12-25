@@ -52,8 +52,12 @@ async function findWorkout(id: string): Promise<Workout | undefined> {
   return workout;
 }
 
-async function respondWithUpdatedWorkout(workout: Workout, status = 200) {
-  const updated = await recalculateWorkoutStats(workout.id);
+async function respondWithUpdatedWorkout(
+  workout: Workout,
+  status = 200,
+  extraExerciseIds: string[] = []
+) {
+  const updated = await recalculateWorkoutStats(workout.id, extraExerciseIds);
   await recomputeDailySummary(workout.localDate);
   return NextResponse.json(
     { workout: updated, sets: await getWorkoutSets(workout.id) },
@@ -141,8 +145,13 @@ export async function DELETE(req: NextRequest, { params }: Context) {
   const workout = await findWorkout((await params).id);
   if (!workout) return notFound("Workout");
 
-  await db
+  const deleted = await db
     .delete(workoutSets)
-    .where(and(eq(workoutSets.id, setId), eq(workoutSets.workoutId, workout.id)));
-  return respondWithUpdatedWorkout(workout);
+    .where(and(eq(workoutSets.id, setId), eq(workoutSets.workoutId, workout.id)))
+    .returning({ exerciseId: workoutSets.exerciseId });
+  return respondWithUpdatedWorkout(
+    workout,
+    200,
+    deleted.map((d) => d.exerciseId)
+  );
 }

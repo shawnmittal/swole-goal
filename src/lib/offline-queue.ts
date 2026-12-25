@@ -220,7 +220,14 @@ function settle(id: number, result: MutationResult<unknown>) {
 async function drainQueue() {
   const table = getOfflineDb().pendingMutations;
   for (;;) {
-    const next = (await table.where("status").equals("pending").sortBy("id"))[0];
+    const all = await table.orderBy("id").toArray();
+    // Never let dependent mutations for a workout overtake an earlier failed mutation.
+    const blockedWorkouts = new Set(
+      all.filter((m) => m.status === "failed").map((m) => m.workoutId)
+    );
+    const next = all.find(
+      (m) => m.status === "pending" && !blockedWorkouts.has(m.workoutId)
+    );
     if (!next) return;
     const id = next.id!;
     const outcome = await send(next);

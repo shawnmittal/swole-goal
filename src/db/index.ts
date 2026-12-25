@@ -209,6 +209,8 @@ function bootstrapSchema(sqlite: Database.Database) {
     );
     CREATE INDEX IF NOT EXISTS idx_workouts_local_date ON workouts(local_date);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_workouts_client_mutation_id ON workouts(client_mutation_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_workouts_single_active
+      ON workouts(COALESCE(ended_at, '__active__')) WHERE ended_at IS NULL;
 
     CREATE TABLE IF NOT EXISTS workout_sets (
       id TEXT PRIMARY KEY,

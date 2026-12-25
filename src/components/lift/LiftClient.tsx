@@ -239,10 +239,16 @@ export function LiftClient() {
       const data = await api<LiftHub>("/api/workouts");
       if (data.activeWorkout) {
         const mutations = await getWorkoutMutations(data.activeWorkout.id);
-        const closedLocally = mutations.some(
-          (m) => !m.url.includes("/sets") && (m.method === "DELETE" || m.body?.finish)
-        );
-        if (closedLocally) data.activeWorkout = null;
+        const hasFailed = mutations.some((m) => m.status === "failed");
+        const pendingClose =
+          !hasFailed &&
+          mutations.some(
+            (m) =>
+              m.status === "pending" &&
+              !m.url.includes("/sets") &&
+              (m.method === "DELETE" || Boolean(m.body?.finish))
+          );
+        if (pendingClose) data.activeWorkout = null;
       }
       setHub(data);
       setOfflineDraft(null);
@@ -1053,7 +1059,10 @@ function ActiveWorkout({
       return result.error ?? "Could not finish the workout.";
     }
     closed.current = true;
-    await clearWorkoutDraft(workoutId);
+    // Only clear the offline draft once the server acknowledges completion; keep it while queued.
+    if (result.status === "sent") {
+      await clearWorkoutDraft(workoutId);
+    }
     const finalSets = result.data?.sets ?? sets;
     onClose({
       name: detail.workout.name,

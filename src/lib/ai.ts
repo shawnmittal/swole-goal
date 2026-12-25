@@ -56,6 +56,12 @@ function getGoogleProvider() {
   return createGoogleGenerativeAI({ apiKey });
 }
 
+/**
+ * Provider selection is configuration-based: OpenRouter is used whenever OPENROUTER_API_KEY
+ * is set; direct Google Gemini is used when only GOOGLE_GENERATIVE_AI_API_KEY is configured.
+ * (No automatic cross-provider failover at runtime so requests never silently route to a
+ * different billing account or privacy boundary.)
+ */
 export function getFlashModel() {
   if (isOpenRouterConfigured()) {
     const modelId = process.env.OPENROUTER_FLASH_MODEL || "google/gemini-3.8-flash";

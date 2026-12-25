@@ -755,55 +755,72 @@ export async function getWeeklyMuscleVolume(daysBack = 7): Promise<MuscleSets[]>
 }
 
 /**
- * Recomputes e1RM and PR flags for each set plus the workout's total volume (warmups
- * excluded). A PR beats every earlier workout and every earlier set of this one; an
- * exercise's first-ever session sets the baseline and earns no PRs.
+ * Recomputes e1RM and PR flags chronologically across all workouts for the given exercises.
+ * Only finished workouts contribute to historical baselines for subsequent sessions; an open
+ * active workout is evaluated against finished prior sessions without poisoning future ones.
  */
-export async function recalculateWorkoutStats(workoutId: string): Promise<Workout | null> {
-  return db.transaction((tx) => {
-    const workout = tx.select().from(workouts).where(eq(workouts.id, workoutId)).get();
-    if (!workout) return null;
+function recomputeExercisePrsInTx(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  exerciseIds: string[]
+) {
+  const uniqueIds = [...new Set(exerciseIds.filter(Boolean))];
+  if (uniqueIds.length === 0) return;
 
-    const sets = tx
-      .select()
-      .from(workoutSets)
-      .where(eq(workoutSets.workoutId, workoutId))
-      .orderBy(asc(workoutSets.setOrder), asc(workoutSets.completedAt))
-      .all();
+  const rows = tx
+    .select({
+      set: workoutSets,
+      startedAt: workouts.startedAt,
+      endedAt: workouts.endedAt,
+    })
+    .from(workoutSets)
+    .innerJoin(workouts, eq(workoutSets.workoutId, workouts.id))
+    .where(inArray(workoutSets.exerciseId, uniqueIds))
+    .orderBy(
+      asc(workouts.startedAt),
+      asc(workouts.id),
+      asc(workoutSets.setOrder),
+      asc(workoutSets.completedAt)
+    )
+    .all();
 
-    const bests = new Map<
-      string,
-      { e1rm: number; weight: number; bodyweightReps: number; duration: number; hasHistory: boolean }
-    >();
-    for (const exerciseId of new Set(sets.map((s) => s.exerciseId))) {
-      const history = tx
-        .select({ set: workoutSets })
-        .from(workoutSets)
-        .innerJoin(workouts, eq(workoutSets.workoutId, workouts.id))
-        .where(
-          and(
-            eq(workoutSets.exerciseId, exerciseId),
-            ne(workouts.id, workoutId),
-            lt(workouts.startedAt, workout.startedAt),
-            inArray(workoutSets.setType, PERFORMANCE_SET_TYPES)
-          )
-        )
-        .all()
-        .map((r) => r.set);
-      bests.set(exerciseId, {
-        e1rm: Math.max(0, ...history.map((s) => calculateE1RM(s.weightKg, s.reps))),
-        weight: Math.max(0, ...history.filter((s) => s.reps > 0).map((s) => s.weightKg)),
-        bodyweightReps: Math.max(0, ...history.filter((s) => s.weightKg === 0).map((s) => s.reps)),
-        duration: Math.max(0, ...history.map((s) => s.durationSec ?? 0)),
-        hasHistory: history.length > 0,
-      });
+  // Track running bests from finished sessions per exercise.
+  const finishedBest = new Map<
+    string,
+    { e1rm: number; weight: number; bodyweightReps: number; duration: number; hasHistory: boolean }
+  >();
+  // Track in-workout bests so later sets in the same session must beat earlier sets in it.
+  const sessionBest = new Map<
+    string,
+    { e1rm: number; weight: number; bodyweightReps: number; duration: number; hasHistory: boolean }
+  >();
+
+  // Process workout-by-workout so a session's baseline comes strictly from prior finished sessions.
+  let idx = 0;
+  while (idx < rows.length) {
+    const workoutId = rows[idx].set.workoutId;
+    const isFinished = Boolean(rows[idx].endedAt);
+    const chunk: typeof rows = [];
+    while (idx < rows.length && rows[idx].set.workoutId === workoutId) {
+      chunk.push(rows[idx]);
+      idx += 1;
     }
 
-    let totalVolumeKg = 0;
-    for (const set of sets) {
+    const touchedExercises = new Set(chunk.map((r) => r.set.exerciseId));
+    for (const exId of touchedExercises) {
+      const base = finishedBest.get(exId) ?? {
+        e1rm: 0,
+        weight: 0,
+        bodyweightReps: 0,
+        duration: 0,
+        hasHistory: false,
+      };
+      sessionBest.set(exId, { ...base });
+    }
+
+    for (const { set } of chunk) {
       const estimated1rmKg = calculateE1RM(set.weightKg, set.reps);
       const duration = set.durationSec ?? 0;
-      const best = bests.get(set.exerciseId)!;
+      const best = sessionBest.get(set.exerciseId)!;
       let isPr = false;
 
       if (PERFORMANCE_SET_TYPES.includes(set.setType as SetType)) {
@@ -812,7 +829,6 @@ export async function recalculateWorkoutStats(workoutId: string): Promise<Workou
           best.hasHistory &&
           (estimated1rmKg > best.e1rm ||
             (set.reps > 0 && set.weightKg > best.weight) ||
-            // Unweighted reps only compete with each other if load was never added.
             (!isWeighted && best.weight === 0 && set.reps > best.bodyweightReps) ||
             duration > best.duration);
         best.e1rm = Math.max(best.e1rm, estimated1rmKg);
@@ -821,7 +837,6 @@ export async function recalculateWorkoutStats(workoutId: string): Promise<Workou
         best.duration = Math.max(best.duration, duration);
       }
 
-      if (set.setType !== "warmup") totalVolumeKg += set.weightKg * set.reps;
       if (set.estimated1rmKg !== estimated1rmKg || set.isPr !== isPr) {
         tx.update(workoutSets)
           .set({ estimated1rmKg, isPr })
@@ -830,12 +845,188 @@ export async function recalculateWorkoutStats(workoutId: string): Promise<Workou
       }
     }
 
+    // Only finished sessions update the permanent historical baseline for later workouts.
+    if (isFinished) {
+      for (const exId of touchedExercises) {
+        const updated = sessionBest.get(exId)!;
+        const hadPerformanceSet = chunk.some(
+          (r) =>
+            r.set.exerciseId === exId &&
+            PERFORMANCE_SET_TYPES.includes(r.set.setType as SetType)
+        );
+        if (hadPerformanceSet) {
+          finishedBest.set(exId, { ...updated, hasHistory: true });
+        }
+      }
+    }
+  }
+}
+
+export async function recomputeExercisePrs(exerciseIds: string[]): Promise<void> {
+  if (exerciseIds.length === 0) return;
+  db.transaction((tx) => {
+    recomputeExercisePrsInTx(tx, exerciseIds);
+  });
+}
+
+/**
+ * Recomputes total volume for a workout plus chronological e1RM and PR flags across
+ * all affected exercises (including extraExerciseIds, e.g. after deleting a set).
+ */
+export async function recalculateWorkoutStats(
+  workoutId: string,
+  extraExerciseIds: string[] = []
+): Promise<Workout | null> {
+  return db.transaction((tx) => {
+    const workout = tx.select().from(workouts).where(eq(workouts.id, workoutId)).get();
+    if (!workout) return null;
+
+    const sets = tx
+      .select()
+      .from(workoutSets)
+      .where(eq(workoutSets.workoutId, workoutId))
+      .all();
+
+    let totalVolumeKg = 0;
+    for (const set of sets) {
+      if (set.setType !== "warmup") totalVolumeKg += set.weightKg * set.reps;
+    }
+
+    recomputeExercisePrsInTx(tx, [...sets.map((s) => s.exerciseId), ...extraExerciseIds]);
+
     return tx
       .update(workouts)
       .set({ totalVolumeKg: Math.round(totalVolumeKg * 10) / 10 })
       .where(eq(workouts.id, workoutId))
       .returning()
       .get();
+  });
+}
+
+/**
+ * Atomically updates a workout, finalizes completion (`endedAt`), recalculates volume & PRs,
+ * and advances the active program week in a single SQLite transaction.
+ */
+export function patchAndFinishWorkoutAtomic(
+  workoutId: string,
+  options: {
+    fields: { name?: string; notes?: string | null; sessionRpe?: number | null };
+    finish?: boolean;
+    endedAt?: string;
+    staleSessionMs?: number;
+  }
+):
+  | { kind: "not_found" }
+  | { kind: "no_sets" }
+  | {
+      kind: "ok";
+      workout: Workout;
+      sets: WorkoutSet[];
+      weekAdvanced: boolean;
+      programCompleted: boolean;
+    } {
+  const staleMs = options.staleSessionMs ?? 3 * 60 * 60 * 1000;
+  return db.transaction((tx) => {
+    const existing = tx.select().from(workouts).where(eq(workouts.id, workoutId)).get();
+    if (!existing) return { kind: "not_found" as const };
+
+    const existingSets = tx
+      .select()
+      .from(workoutSets)
+      .where(eq(workoutSets.workoutId, workoutId))
+      .orderBy(asc(workoutSets.setOrder), asc(workoutSets.completedAt))
+      .all();
+
+    const finishingNow = options.finish === true && !existing.endedAt;
+    let finishedAt: string | undefined;
+    if (finishingNow) {
+      if (existingSets.length === 0) return { kind: "no_sets" as const };
+      finishedAt = options.endedAt ?? new Date().toISOString();
+      const lastSetAt = existingSets.map((s) => s.completedAt).sort().at(-1)!;
+      if (Date.parse(finishedAt) - Date.parse(lastSetAt) > staleMs) finishedAt = lastSetAt;
+    }
+
+    const updates = {
+      ...options.fields,
+      ...(finishedAt ? { endedAt: finishedAt } : {}),
+    };
+    if (Object.keys(updates).length > 0) {
+      tx.update(workouts).set(updates).where(eq(workouts.id, workoutId)).run();
+    }
+
+    let weekAdvanced = false;
+    let programCompleted = false;
+    if (options.finish) {
+      let totalVolumeKg = 0;
+      for (const set of existingSets) {
+        if (set.setType !== "warmup") totalVolumeKg += set.weightKg * set.reps;
+      }
+      tx.update(workouts)
+        .set({ totalVolumeKg: Math.round(totalVolumeKg * 10) / 10 })
+        .where(eq(workouts.id, workoutId))
+        .run();
+
+      recomputeExercisePrsInTx(
+        tx,
+        existingSets.map((s) => s.exerciseId)
+      );
+
+      const updatedWorkout = tx.select().from(workouts).where(eq(workouts.id, workoutId)).get()!;
+      // Idempotent program reconciliation inside the same transaction.
+      if (updatedWorkout.programId && updatedWorkout.programWeek != null) {
+        const program = tx
+          .select()
+          .from(trainingPrograms)
+          .where(
+            and(
+              eq(trainingPrograms.id, updatedWorkout.programId),
+              eq(trainingPrograms.status, "active")
+            )
+          )
+          .get();
+        if (program && updatedWorkout.programWeek === program.currentWeek) {
+          const templates = tx
+            .select({ id: workoutTemplates.id })
+            .from(workoutTemplates)
+            .where(eq(workoutTemplates.programId, program.id))
+            .all();
+          const sessionsPerWeek = Math.max(1, templates.length || program.daysPerWeek);
+          const finishedThisWeek = tx
+            .select({ id: workouts.id })
+            .from(workouts)
+            .where(
+              and(
+                eq(workouts.programId, program.id),
+                eq(workouts.programWeek, program.currentWeek),
+                isNotNull(workouts.endedAt)
+              )
+            )
+            .all();
+          if (finishedThisWeek.length >= sessionsPerWeek) {
+            programCompleted = program.currentWeek >= program.durationWeeks;
+            weekAdvanced = !programCompleted;
+            tx.update(trainingPrograms)
+              .set(
+                programCompleted
+                  ? { status: "completed" }
+                  : { currentWeek: program.currentWeek + 1 }
+              )
+              .where(eq(trainingPrograms.id, program.id))
+              .run();
+          }
+        }
+      }
+    }
+
+    const workout = tx.select().from(workouts).where(eq(workouts.id, workoutId)).get()!;
+    const sets = tx
+      .select()
+      .from(workoutSets)
+      .where(eq(workoutSets.workoutId, workoutId))
+      .orderBy(asc(workoutSets.setOrder), asc(workoutSets.completedAt))
+      .all();
+
+    return { kind: "ok" as const, workout, sets, weekAdvanced, programCompleted };
   });
 }
 

@@ -1,4 +1,4 @@
-const CACHE_NAME = "swole-goal-v4";
+const CACHE_NAME = "swole-goal-v5";
 const SHELL_ASSETS = [
   "/",
   "/lift",
@@ -15,7 +15,9 @@ const SHELL_ASSETS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS).catch(() => {}))
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.allSettled(SHELL_ASSETS.map((asset) => cache.add(asset)))
+    )
   );
   self.skipWaiting();
 });
@@ -33,17 +35,50 @@ self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/")) return;
 
+  // Immutable Next.js build assets: cache-first for reliable offline Safari cold reloads.
+  if (url.pathname.startsWith("/_next/static/")) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        if (cached) return cached;
+        return fetch(request).then((response) => {
+          if (response.ok) {
+            const clone = response.clone();
+            event.waitUntil(
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, clone)).catch(() => {})
+            );
+          }
+          return response;
+        });
+      })
+    );
+    return;
+  }
+
+  // Page navigations and other same-origin GETs: network-first, cache fallback.
   event.respondWith(
     fetch(request)
       .then((response) => {
-        if (response.ok && url.origin === self.location.origin) {
+        // Avoid caching RSC/flight payloads under document keys or error responses.
+        const isRsc = request.headers.has("RSC") || url.searchParams.has("_rsc");
+        if (response.ok && !isRsc) {
           const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone)).catch(() => {});
+          event.waitUntil(
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone)).catch(() => {})
+          );
         }
         return response;
       })
-      .catch(() => caches.match(request).then((cached) => cached || caches.match("/")))
+      .catch(async () => {
+        const cached = await caches.match(request);
+        if (cached) return cached;
+        // Only fall back to the app shell HTML for top-level document navigations—never for JS/CSS/data.
+        if (request.mode === "navigate") {
+          return (await caches.match("/")) || Response.error();
+        }
+        return Response.error();
+      })
   );
 });

@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { foodLogItems, foodLogs } from "@/db/schema";
 import { verifyRequestAuth } from "@/lib/auth";
 import { recomputeDailySummary } from "@/lib/daily-summary";
+import { deleteUploadIfUnreferenced } from "@/lib/uploads";
 import {
   insertFoodLogItems,
   LocalDateSchema,
@@ -74,6 +75,7 @@ export async function DELETE(req: NextRequest, { params }: Ctx) {
   const { id } = await params;
   const [deleted] = await db.delete(foodLogs).where(eq(foodLogs.id, id)).returning();
   if (!deleted) return notFound();
+  await deleteUploadIfUnreferenced(deleted.imagePath);
   await recomputeDailySummary(deleted.localDate);
   return NextResponse.json({ ok: true });
 }
