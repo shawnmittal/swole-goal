@@ -35,7 +35,7 @@ export async function POST(req: NextRequest) {
 
   if (!isGeminiConfigured()) {
     return NextResponse.json(
-      { error: "Gemini is not configured. Add GOOGLE_GENERATIVE_AI_API_KEY to .env, or use Manual Weigh-In." },
+      { error: "AI is not configured. Set OPENROUTER_API_KEY or GOOGLE_GENERATIVE_AI_API_KEY, or use Manual Weigh-In." },
       { status: 503 }
     );
   }

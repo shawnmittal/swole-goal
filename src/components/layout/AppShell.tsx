@@ -55,7 +55,7 @@ function ShellInner({
   const { resolvedTheme, toggleTheme } = useTheme();
 
   useEffect(() => {
-    if ("serviceWorker" in navigator) {
+    if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
   }, []);

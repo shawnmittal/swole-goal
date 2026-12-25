@@ -130,10 +130,11 @@ export async function getActiveProgram(today: string): Promise<{
         and(
           eq(workouts.programId, program.id),
           isNotNull(workouts.templateId),
-          isNotNull(workouts.endedAt)
+          isNotNull(workouts.endedAt),
+          gte(workouts.startedAt, program.startedAt ?? "")
         )
       )
-      .orderBy(desc(workouts.startedAt))
+      .orderBy(desc(workouts.endedAt))
       .limit(1),
   ]);
 

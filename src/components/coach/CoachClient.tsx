@@ -269,7 +269,7 @@ function ChatPane() {
         {messages.map((m) =>
           m.role === "user" ? (
             <div key={m.id} className="flex justify-end">
-              <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-emerald-500/20 px-4 py-2.5 text-sm text-emerald-50">
+              <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md border border-emerald-500/30 bg-emerald-500/15 px-4 py-2.5 text-sm text-zinc-100">
                 {m.content}
               </div>
             </div>
@@ -396,9 +396,49 @@ function CheckInPanel() {
     setRunning(true);
     setError(null);
     try {
-      const res = await fetch("/api/coach/weekly-checkin", { method: "POST" });
-      if (!res.ok) throw new Error(await errorMessage(res, "The check-in didn't finish."));
-      setResult(await res.json());
+      const res = await fetch("/api/coach/weekly-checkin", {
+        method: "POST",
+        headers: { Accept: "application/x-ndjson" },
+      });
+      const ct = res.headers.get("content-type") ?? "";
+      if (!ct.includes("application/x-ndjson")) {
+        if (!res.ok) throw new Error(await errorMessage(res, "The check-in didn't finish."));
+        setResult(await res.json());
+        setApplyState("idle");
+        return;
+      }
+      if (!res.body) throw new Error("Empty response from server.");
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let payload: WeeklyCheckInResponse | null = null;
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const raw of lines) {
+          const line = raw.trim();
+          if (!line) continue;
+          const frame = JSON.parse(line) as
+            | { type: "ping" }
+            | { type: "result"; data: WeeklyCheckInResponse }
+            | { type: "error"; error: string };
+          if (frame.type === "error") throw new Error(frame.error);
+          if (frame.type === "result") payload = frame.data;
+        }
+      }
+      if (buffer.trim()) {
+        const frame = JSON.parse(buffer.trim()) as
+          | { type: "ping" }
+          | { type: "result"; data: WeeklyCheckInResponse }
+          | { type: "error"; error: string };
+        if (frame.type === "error") throw new Error(frame.error);
+        if (frame.type === "result") payload = frame.data;
+      }
+      if (!payload) throw new Error("The check-in didn't finish.");
+      setResult(payload);
       setApplyState("idle");
     } catch (err) {
       setError(err instanceof Error ? err.message : "The check-in didn't finish.");

@@ -18,7 +18,7 @@ export async function POST(req: NextRequest) {
 
   if (!isGeminiConfigured()) {
     return NextResponse.json(
-      { error: "AI refinement isn't set up. Add GOOGLE_GENERATIVE_AI_API_KEY to .env and restart." },
+      { error: "AI refinement isn't set up. Set OPENROUTER_API_KEY or GOOGLE_GENERATIVE_AI_API_KEY and restart." },
       { status: 503 }
     );
   }

@@ -57,7 +57,9 @@ import {
   flushOfflineQueue,
   getWorkoutMutations,
   isOffline,
+  loadResumableWorkoutDraft,
   loadWorkoutDraft,
+  pruneStaleWorkoutDrafts,
   retryFailedMutations,
   saveWorkoutDraft,
   sendOrQueue,
@@ -250,13 +252,14 @@ export function LiftClient() {
           );
         if (pendingClose) data.activeWorkout = null;
       }
+      await pruneStaleWorkoutDrafts(data.activeWorkout?.id ?? null);
       setHub(data);
       setOfflineDraft(null);
       setError(null);
       if (!autoOpened.current && data.activeWorkout) setOpenWorkoutId(data.activeWorkout.id);
       autoOpened.current = true;
     } catch (e) {
-      const draft = e instanceof ApiError ? null : await loadWorkoutDraft();
+      const draft = e instanceof ApiError ? null : await loadResumableWorkoutDraft();
       setOfflineDraft(draft);
       if (draft && !autoOpened.current) {
         autoOpened.current = true;
@@ -301,6 +304,7 @@ export function LiftClient() {
   );
 
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [confirmOfflineCancel, setConfirmOfflineCancel] = useState(false);
   const cancelWorkout = useCallback(
     async (workoutId: string) => {
       setCancellingId(workoutId);
@@ -342,6 +346,7 @@ export function LiftClient() {
           </div>
 
           {error && <Notice onRetry={() => void load()}>{error}</Notice>}
+          <SyncProblems onDiscarded={() => void load()} />
 
           {offlineDraft && !hub?.activeWorkout && (
             <Card className="flex flex-wrap items-center justify-between gap-4 border-emerald-500/40 bg-emerald-500/10">
@@ -351,18 +356,42 @@ export function LiftClient() {
                   {offlineDraft.sets.length} sets saved on this device
                 </p>
               </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  size="lg"
-                  variant="danger"
-                  disabled={cancellingId === offlineDraft.workoutId}
-                  onClick={() => void cancelWorkout(offlineDraft.workoutId)}
-                >
-                  Cancel
-                </Button>
-                <Button size="lg" onClick={() => setOpenWorkoutId(offlineDraft.workoutId)}>
-                  <Play className="h-5 w-5" /> Resume workout
-                </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                {confirmOfflineCancel ? (
+                  <>
+                    <Button
+                      size="md"
+                      variant="danger"
+                      disabled={cancellingId === offlineDraft.workoutId}
+                      onClick={() => {
+                        setConfirmOfflineCancel(false);
+                        void cancelWorkout(offlineDraft.workoutId);
+                      }}
+                    >
+                      Confirm cancel
+                    </Button>
+                    <Button
+                      size="md"
+                      variant="ghost"
+                      onClick={() => setConfirmOfflineCancel(false)}
+                    >
+                      Keep
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button
+                      size="lg"
+                      variant="danger"
+                      onClick={() => setConfirmOfflineCancel(true)}
+                    >
+                      <X className="h-4 w-4" /> Cancel
+                    </Button>
+                    <Button size="lg" onClick={() => setOpenWorkoutId(offlineDraft.workoutId)}>
+                      <Play className="h-5 w-5" /> Resume workout
+                    </Button>
+                  </>
+                )}
               </div>
             </Card>
           )}
@@ -1121,6 +1150,10 @@ function ActiveWorkout({
     notes: string | null;
   }): Promise<string | null> => {
     if (!detail) return null;
+    const queued = await getWorkoutMutations(workoutId);
+    if (queued.some((m) => m.status === "failed")) {
+      return "Resolve or discard the failed sync changes in the banner above before finishing.";
+    }
     const endedAt = new Date().toISOString();
     const result = await sendOrQueue<FinishResponse>({
       method: "PATCH",
@@ -1223,7 +1256,7 @@ function ActiveWorkout({
       </div>
 
       {error && <Notice>{error}</Notice>}
-      <SyncProblems />
+      <SyncProblems onDiscarded={() => void load()} />
 
       <div className="flex flex-wrap items-center gap-2">
         {workout.programWeek && program && (
@@ -1294,7 +1327,7 @@ function ActiveWorkout({
       {toast && (
         <div
           role="status"
-          className="pointer-events-none fixed inset-x-0 top-[calc(4rem+env(safe-area-inset-top))] z-40 mx-auto flex w-fit items-center gap-2 rounded-full bg-amber-400 px-5 py-3 text-sm font-bold text-zinc-950 shadow-xl lg:top-4"
+          className="pointer-events-none fixed inset-x-0 top-[calc(4rem+env(safe-area-inset-top))] z-40 mx-auto flex w-fit items-center gap-2 rounded-full bg-amber-400 px-5 py-3 text-sm font-bold text-[#09090b] shadow-xl lg:top-4"
         >
           <Trophy className="h-4 w-4" /> {toast}
         </div>
@@ -1500,7 +1533,7 @@ function SyncBadge() {
   );
 }
 
-function SyncProblems() {
+function SyncProblems({ onDiscarded }: { onDiscarded?: () => void }) {
   const { failed } = useQueueStatus();
   if (failed === 0) return null;
   return (
@@ -1511,7 +1544,13 @@ function SyncProblems() {
       <Button size="sm" variant="secondary" onClick={() => void retryFailedMutations()}>
         Retry
       </Button>
-      <Button size="sm" variant="ghost" onClick={() => void discardFailedMutations()}>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => {
+          void discardFailedMutations().then(() => onDiscarded?.());
+        }}
+      >
         Discard
       </Button>
     </div>

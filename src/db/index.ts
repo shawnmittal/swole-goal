@@ -209,8 +209,6 @@ function bootstrapSchema(sqlite: Database.Database) {
     );
     CREATE INDEX IF NOT EXISTS idx_workouts_local_date ON workouts(local_date);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_workouts_client_mutation_id ON workouts(client_mutation_id);
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_workouts_single_active
-      ON workouts(COALESCE(ended_at, '__active__')) WHERE ended_at IS NULL;
 
     CREATE TABLE IF NOT EXISTS workout_sets (
       id TEXT PRIMARY KEY,
@@ -284,6 +282,36 @@ function bootstrapSchema(sqlite: Database.Database) {
   `);
 
   const now = new Date().toISOString();
+
+  // Safely ensure at most one active (ended_at IS NULL) workout exists before adding the partial unique index.
+  try {
+    const openWorkouts = sqlite
+      .prepare(`SELECT id, started_at FROM workouts WHERE ended_at IS NULL ORDER BY started_at DESC, id DESC`)
+      .all() as { id: string; started_at: string }[];
+    if (openWorkouts.length > 1) {
+      const cleanupTx = sqlite.transaction(() => {
+        for (const stale of openWorkouts.slice(1)) {
+          const lastSet = sqlite
+            .prepare(`SELECT MAX(completed_at) as last_at, COUNT(*) as cnt FROM workout_sets WHERE workout_id = ?`)
+            .get(stale.id) as { last_at: string | null; cnt: number };
+          if (lastSet.cnt > 0) {
+            sqlite
+              .prepare(`UPDATE workouts SET ended_at = ? WHERE id = ?`)
+              .run(lastSet.last_at ?? stale.started_at, stale.id);
+          } else {
+            sqlite.prepare(`DELETE FROM workouts WHERE id = ?`).run(stale.id);
+          }
+        }
+      });
+      cleanupTx();
+    }
+    sqlite.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_workouts_single_active
+        ON workouts(COALESCE(ended_at, '__active__')) WHERE ended_at IS NULL;
+    `);
+  } catch (err) {
+    console.error("[db] Failed to ensure idx_workouts_single_active:", err);
+  }
   const tz = process.env.DEFAULT_TIMEZONE || "America/New_York";
   const today = new Intl.DateTimeFormat("en-CA", {
     timeZone: tz,
@@ -308,7 +336,7 @@ function bootstrapSchema(sqlite: Database.Database) {
     sqlite
       .prepare(
         `INSERT INTO goal_periods (id, effective_from, goal_type, target_calories, target_protein_g, target_carbs_g, target_fat_g, target_fiber_g, target_weekly_weight_delta_kg, estimated_tdee_kcal, notes, created_at)
-         VALUES ('goal-default', ?, 'recomp', 2200, 180, 210, 70, 30, -0.35, 2600, 'Initial targets', ?)`
+         VALUES ('goal-default', ?, 'recomp', 2200, 180, 210, 70, 30, -0.35, NULL, 'Initial targets', ?)`
       )
       .run(today, now);
   }

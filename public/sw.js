@@ -1,4 +1,4 @@
-const CACHE_NAME = "swole-goal-v5";
+const CACHE_NAME = "swole-goal-v6";
 const SHELL_ASSETS = [
   "/",
   "/lift",

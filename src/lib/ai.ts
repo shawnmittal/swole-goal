@@ -135,21 +135,21 @@ export const TrainingProgramExerciseSchema = z.object({
   exerciseName: z.string(),
   primaryMuscle: z.string(),
   equipment: z.enum(["barbell", "dumbbell", "cable", "machine", "bodyweight", "other"]),
-  targetSets: z.number().int().min(1).max(8),
-  targetRepMin: z.number().int().min(1).max(30),
-  targetRepMax: z.number().int().min(1).max(40),
-  targetRir: z.number().int().min(0).max(5),
-  restSeconds: z.number().int().min(30).max(300),
+  targetSets: z.number().int().min(1).max(15),
+  targetRepMin: z.number().int().min(1).max(100),
+  targetRepMax: z.number().int().min(1).max(120),
+  targetRir: z.number().int().min(0).max(10),
+  restSeconds: z.number().int().min(10).max(600),
   progressionRule: z.enum(["double_progression", "linear", "rir_based"]),
-  weightIncrementLb: z.number().min(2.5).max(20),
+  weightIncrementLb: z.number().min(0).max(50),
   coachingCue: z.string(),
-  substitutes: z.array(z.string()).max(2),
+  substitutes: z.array(z.string()).max(4),
 });
 
 export const TrainingProgramSchema = z.object({
   programName: z.string(),
   splitType: z.string(),
-  durationWeeks: z.number().int().min(4).max(16),
+  durationWeeks: z.number().int().min(1).max(24),
   deloadWeek: z.number().int().nullable(),
   rationale: z.string(),
   days: z
@@ -157,9 +157,9 @@ export const TrainingProgramSchema = z.object({
       z.object({
         dayIndex: z.number().int().min(1),
         name: z.string(),
-        estimatedMinutes: z.number().int().min(20).max(120),
+        estimatedMinutes: z.number().int().min(10).max(180),
         description: z.string(),
-        exercises: z.array(TrainingProgramExerciseSchema).min(2),
+        exercises: z.array(TrainingProgramExerciseSchema).min(1),
       })
     )
     .min(1),
@@ -174,10 +174,10 @@ export const ParsedWorkoutSetsSchema = z.object({
       matchedExerciseId: z.string().nullable(),
       sets: z.array(
         z.object({
-          weightLb: z.number(),
-          reps: z.number().int(),
+          weightLb: z.number().min(0),
+          reps: z.number().int().min(0),
           setType: z.enum(["warmup", "working", "dropset", "failure"]).default("working"),
-          rpe: z.number().min(5).max(10).nullable(),
+          rpe: z.number().min(1).max(10).nullable(),
         })
       ),
     })

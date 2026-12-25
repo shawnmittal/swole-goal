@@ -297,28 +297,41 @@ export async function recomputeAllTrendWeights(): Promise<void> {
       .orderBy(asc(bodyMeasurements.measuredAt), asc(bodyMeasurements.id))
       .all();
 
+    // Group weigh-ins by calendar date so multiple weigh-ins on one day advance EWMA once
+    // (using that day's mean weight) instead of applying multiple full alpha steps.
+    const byDate = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const list = byDate.get(row.localDate) ?? [];
+      list.push(row);
+      byDate.set(row.localDate, list);
+    }
+
     let trend: number | null = null;
     let previousDate: string | null = null;
     const lastOfDay = new Map<string, { weightKg: number; trendWeightKg: number }>();
 
-    for (const row of rows) {
+    for (const [date, dayRows] of [...byDate.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+      const meanWeightKg = dayRows.reduce((sum, r) => sum + r.weightKg, 0) / dayRows.length;
       if (trend == null || previousDate == null) {
-        trend = row.weightKg;
+        trend = meanWeightKg;
       } else {
-        const deltaDays = daysBetweenLocalDates(previousDate, row.localDate);
-        const alpha = 1 - Math.pow(1 - EWMA_BASE_ALPHA, Math.max(1, deltaDays));
-        trend = alpha * row.weightKg + (1 - alpha) * trend;
+        const deltaDays = Math.max(1, daysBetweenLocalDates(previousDate, date));
+        const alpha = 1 - Math.pow(1 - EWMA_BASE_ALPHA, deltaDays);
+        trend = alpha * meanWeightKg + (1 - alpha) * trend;
       }
-      previousDate = row.localDate;
+      previousDate = date;
 
       const trendWeightKg = round(trend, 3);
-      if (row.trendWeightKg !== trendWeightKg) {
-        tx.update(bodyMeasurements)
-          .set({ trendWeightKg })
-          .where(eq(bodyMeasurements.id, row.id))
-          .run();
+      for (const row of dayRows) {
+        if (row.trendWeightKg !== trendWeightKg) {
+          tx.update(bodyMeasurements)
+            .set({ trendWeightKg })
+            .where(eq(bodyMeasurements.id, row.id))
+            .run();
+        }
       }
-      lastOfDay.set(row.localDate, { weightKg: row.weightKg, trendWeightKg });
+      const latest = dayRows[dayRows.length - 1];
+      lastOfDay.set(date, { weightKg: latest.weightKg, trendWeightKg });
     }
 
     const summaries = tx
@@ -404,7 +417,7 @@ export async function upsertBodyMeasurement(input: MeasurementInput): Promise<Bo
     if (!existing) {
       const distance = (m: BodyMeasurement) => Math.abs(Date.parse(m.measuredAt) - incomingMs);
       const incomingIsMorning = isMorning(measuredAt, timezone);
-      existing = tx
+      const candidates = tx
         .select()
         .from(bodyMeasurements)
         .where(eq(bodyMeasurements.localDate, localDate))
@@ -424,8 +437,17 @@ export async function upsertBodyMeasurement(input: MeasurementInput): Promise<Bo
           }
           // Same source without distinct external IDs only merges within the short duplicate window.
           return !input.externalId && !m.externalId && distance(m) <= MERGE_WINDOW_MS;
-        })
-        .sort((a, b) => distance(a) - distance(b))[0];
+        });
+
+      // For screenshots (which often lack an exact timestamp), prefer a matching weight over timestamp proximity.
+      existing = candidates.sort((a, b) => {
+        if (input.source === "ai_screenshot") {
+          const wDiffA = Math.abs(a.weightKg - input.weightKg);
+          const wDiffB = Math.abs(b.weightKg - input.weightKg);
+          if (Math.abs(wDiffA - wDiffB) > 0.02) return wDiffA - wDiffB;
+        }
+        return distance(a) - distance(b);
+      })[0];
     }
 
     if (!existing) {
@@ -446,6 +468,10 @@ export async function upsertBodyMeasurement(input: MeasurementInput): Promise<Bo
     const patch = Object.fromEntries(
       Object.entries(metrics).filter(([, value]) => value != null)
     ) as Partial<BodyMeasurement>;
+    // When a screenshot enriches an Apple Health weigh-in, preserve the scale's exact Apple Health weight.
+    if (input.source === "ai_screenshot" && existing.source === "apple_health_shortcut") {
+      delete patch.weightKg;
+    }
     // Apple Health carries the scale's own timestamp; screenshots and manual entries may not.
     if (matchedExternalId || input.source === "apple_health_shortcut") {
       patch.measuredAt = measuredAt;
@@ -668,9 +694,10 @@ export async function computeAdaptiveTdee(): Promise<AdaptiveTdeeResult> {
     };
   }
 
+  // Observed 14-day expenditure is already smoothed by EWMA trend weight and 14-day intake averaging,
+  // so use it directly instead of anchoring 75% to an arbitrary seeded or stale prior.
   const observedTdee = avgIntakeKcal - dailyDeltaKg * KCAL_PER_KG;
-  const priorTdee = goal?.estimatedTdeeKcal ?? observedTdee;
-  const estimatedTdeeKcal = Math.round(priorTdee + TDEE_SMOOTHING_BETA * (observedTdee - priorTdee));
+  const estimatedTdeeKcal = Math.round(observedTdee);
 
   const targetWeeklyKg = goal?.targetWeeklyWeightDeltaKg ?? 0;
   const idealCalories = estimatedTdeeKcal + (targetWeeklyKg * KCAL_PER_KG) / 7;

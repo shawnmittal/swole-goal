@@ -426,10 +426,10 @@ function CalendarGrid({
             aria-label={`${formatShortDate(d.date)}: ${describe(d)}`}
             className={cn(
               "flex h-10 items-center justify-center rounded-lg text-xs font-semibold tabular-nums transition hover:brightness-125 cursor-pointer",
-              d.status === "drank" && "bg-rose-500 text-rose-950",
+              d.status === "drank" && "bg-rose-500 text-[#ffffff]",
               d.status === "alcohol_free" &&
                 (d.confirmed
-                  ? "bg-emerald-500 text-emerald-950"
+                  ? "bg-emerald-500 text-[#ffffff]"
                   : "bg-emerald-500/25 text-emerald-200"),
               d.status === "untracked" && "border border-zinc-800 text-zinc-500",
               d.date === today && "ring-2 ring-zinc-100 ring-offset-2 ring-offset-zinc-950"

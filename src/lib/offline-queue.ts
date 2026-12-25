@@ -173,6 +173,48 @@ export async function discardFailedMutations() {
   await notifyListeners();
 }
 
+/** Removes stale IndexedDB drafts that are neither active on the server nor awaiting sync. */
+export async function pruneStaleWorkoutDrafts(activeServerWorkoutId: string | null) {
+  try {
+    const db = getOfflineDb();
+    const [drafts, mutations] = await Promise.all([
+      db.activeWorkoutDraft.toArray(),
+      db.pendingMutations.toArray(),
+    ]);
+    const queuedWorkoutIds = new Set(mutations.map((m) => m.workoutId));
+    for (const draft of drafts) {
+      if (draft.workoutId !== activeServerWorkoutId && !queuedWorkoutIds.has(draft.workoutId)) {
+        await db.activeWorkoutDraft.delete(draft.workoutId);
+      }
+    }
+  } catch {
+    // Ignore IndexedDB unavailability.
+  }
+}
+
+/** Returns the newest draft that does not already have a queued finish or delete mutation. */
+export async function loadResumableWorkoutDraft(): Promise<ActiveWorkoutDraft | null> {
+  try {
+    const db = getOfflineDb();
+    const [drafts, mutations] = await Promise.all([
+      db.activeWorkoutDraft.orderBy("updatedAt").reverse().toArray(),
+      db.pendingMutations.toArray(),
+    ]);
+    for (const draft of drafts) {
+      const closed = mutations.some(
+        (m) =>
+          m.workoutId === draft.workoutId &&
+          !m.url.includes("/sets") &&
+          (m.method === "DELETE" || Boolean(m.body?.finish))
+      );
+      if (!closed) return draft;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function retryFailedMutations() {
   await getOfflineDb()
     .pendingMutations.where("status")
@@ -234,6 +276,11 @@ async function drainQueue() {
 
     if (outcome.kind === "ok") {
       await table.delete(id);
+      const isCloseMutation =
+        !next.url.includes("/sets") && (next.method === "DELETE" || Boolean(next.body?.finish));
+      if (isCloseMutation) {
+        await getOfflineDb().activeWorkoutDraft.delete(next.workoutId).catch(() => {});
+      }
       settle(id, { status: "sent", data: outcome.data, mutationId: id });
     } else {
       const attempts = next.attempts + 1;

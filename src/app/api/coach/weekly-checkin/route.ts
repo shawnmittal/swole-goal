@@ -20,9 +20,19 @@ import {
   type WeeklyCheckIn,
 } from "@/lib/coach";
 import { recomputeDailySummary } from "@/lib/daily-summary";
-import { displayWeightNumber, generateId, getLocalDateString, shiftLocalDate } from "@/lib/utils";
+import { respondWithKeepalive } from "@/lib/ndjson-keepalive";
+import {
+  daysBetweenLocalDates,
+  displayWeightNumber,
+  generateId,
+  getLocalDateString,
+  shiftLocalDate,
+} from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 300;
+
+const CHECKIN_COOLDOWN_DAYS = 6;
 
 const ApplyTargetsSchema = z.object({
   baseGoalId: z.string().min(1).nullish(),
@@ -136,15 +146,9 @@ export async function POST(req: NextRequest) {
       { status: 503 }
     );
   }
-  try {
-    return NextResponse.json(await runCheckIn());
-  } catch (error) {
-    console.error("[coach/weekly-checkin] failed:", error);
-    return NextResponse.json(
-      { error: "Gemini couldn't complete the check-in. Please try again." },
-      { status: 502 }
-    );
-  }
+  return respondWithKeepalive(req, runCheckIn, {
+    errorMessage: "Gemini couldn't complete the check-in. Please try again.",
+  });
 }
 
 /** Applies approved targets as a new goal period from today, enforcing deterministic guardrails. */
@@ -164,30 +168,70 @@ export async function PUT(req: NextRequest) {
   const today = getLocalDateString(new Date(), settings?.timezone);
   const current = await getGoalForDate(today);
 
-  if (input.baseGoalId && current && input.baseGoalId !== current.id) {
+  if (current) {
+    if (!input.baseGoalId || input.baseGoalId !== current.id) {
+      return NextResponse.json(
+        {
+          error:
+            "Your calorie/macro goals changed after this check-in was generated. Re-run the check-in before applying.",
+        },
+        { status: 409 }
+      );
+    }
+
+    const isPriorCheckIn = /^Weekly (adaptive )?check-in/i.test(current.notes ?? "");
+    const daysSinceLast = daysBetweenLocalDates(current.effectiveFrom, today);
+    if (isPriorCheckIn && daysSinceLast < CHECKIN_COOLDOWN_DAYS) {
+      return NextResponse.json(
+        {
+          error: `Targets were already updated by a weekly check-in ${daysSinceLast === 0 ? "today" : `${daysSinceLast} day(s) ago`}. Wait until next week or adjust manually in Settings.`,
+        },
+        { status: 409 }
+      );
+    }
+  }
+
+  // Re-verify data sufficiency & enforce bounds + macro reconciliation deterministically on the server.
+  const stats = await computeAdaptiveTdee(today, current);
+  if (!stats.hasEnoughData) {
     return NextResponse.json(
       {
         error:
-          "Your calorie/macro goals changed after this check-in was generated. Re-run the check-in before applying.",
+          "Not enough data yet (need 10+ full food days and 4+ weigh-in days over at least 7 days). Keeping current targets.",
       },
-      { status: 409 }
+      { status: 400 }
     );
   }
 
   const floor = getCalorieFloor(settings?.biologicalSex);
   const currentCalories = current?.targetCalories ?? 2200;
+  const currentProtein = current?.targetProteinG ?? 180;
+  const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
+
   const clampedCalories = Math.max(
     floor,
-    Math.min(
-      currentCalories + MAX_WEEKLY_CALORIE_CHANGE,
-      Math.max(currentCalories - MAX_WEEKLY_CALORIE_CHANGE, Math.round(input.targetCalories))
+    Math.round(
+      clamp(
+        input.targetCalories,
+        currentCalories - MAX_WEEKLY_CALORIE_CHANGE,
+        currentCalories + MAX_WEEKLY_CALORIE_CHANGE
+      )
     )
   );
+  const protein = Math.round(
+    Math.min(
+      clamp(input.targetProteinG, currentProtein * 0.8, currentProtein * 1.2),
+      (clampedCalories * 0.5) / 4
+    )
+  );
+  const fat = Math.round(
+    clamp(input.targetFatG, (clampedCalories * 0.2) / 9, (clampedCalories * 0.4) / 9)
+  );
+  const carbs = Math.max(0, Math.round((clampedCalories - protein * 4 - fat * 9) / 4));
 
-  // Only persist measured expenditure as estimatedTdeeKcal; preserve prior when unmeasured.
   const nextEstimatedTdee =
-    input.measuredTdeeKcal != null
-      ? Math.round(input.measuredTdeeKcal)
+    stats.estimatedTdeeKcal != null
+      ? Math.round(stats.estimatedTdeeKcal)
       : (current?.estimatedTdeeKcal ?? null);
 
   const [goal] = await db
@@ -197,9 +241,9 @@ export async function PUT(req: NextRequest) {
       effectiveFrom: today,
       goalType: current?.goalType ?? "recomp",
       targetCalories: clampedCalories,
-      targetProteinG: Math.round(input.targetProteinG),
-      targetCarbsG: Math.round(input.targetCarbsG),
-      targetFatG: Math.round(input.targetFatG),
+      targetProteinG: protein,
+      targetCarbsG: carbs,
+      targetFatG: fat,
       targetFiberG: current?.targetFiberG ?? 30,
       targetWeeklyWeightDeltaKg: current?.targetWeeklyWeightDeltaKg ?? null,
       estimatedTdeeKcal: nextEstimatedTdee,

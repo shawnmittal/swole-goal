@@ -44,10 +44,12 @@ function isCompound(name: string, secondaryMusclesJson: string): boolean {
   }
 }
 
-function summarizeDays(days: DailySummary[]): SobrietyBucket {
+function summarizeDays(
+  days: Array<{ calories: number; proteinG: number; workoutCompleted: boolean }>
+): SobrietyBucket {
   const withFood = days.filter((d) => d.calories > 0);
   const workoutDays = days.filter((d) => d.workoutCompleted).length;
-  const avg = (pick: (d: DailySummary) => number) =>
+  const avg = (pick: (d: { calories: number; proteinG: number }) => number) =>
     withFood.length
       ? Math.round(withFood.reduce((sum, d) => sum + pick(d), 0) / withFood.length)
       : null;
@@ -154,6 +156,25 @@ export async function GET(req: NextRequest) {
     lifts.set(set.exerciseId, lift);
   }
 
+  // Build full calendar-day array across the requested range so days with no logs count as
+  // alcohol-free rest days instead of inflating workouts/week.
+  const alcoholFreeCalendar: Array<{ calories: number; proteinG: number; workoutCompleted: boolean }> = [];
+  const drinkingCalendar: Array<{ calories: number; proteinG: number; workoutCompleted: boolean }> = [];
+  for (let i = 0; i < range; i++) {
+    const d = shiftLocalDate(since, i);
+    const row = summaryByDate.get(d);
+    const entry = {
+      calories: row?.calories ?? 0,
+      proteinG: row?.proteinG ?? 0,
+      workoutCompleted: row?.workoutCompleted ?? false,
+    };
+    if (row && !row.alcoholFree) {
+      drinkingCalendar.push(entry);
+    } else {
+      alcoholFreeCalendar.push(entry);
+    }
+  }
+
   const response: ProgressResponse = {
     range,
     unitSystem,
@@ -175,8 +196,8 @@ export async function GET(req: NextRequest) {
       .map(([muscle, count]) => ({ muscle, sets: count }))
       .sort((a, b) => b.sets - a.sets || a.muscle.localeCompare(b.muscle)),
     sobrietyCorrelation: {
-      alcoholFree: summarizeDays(summaries.filter((s) => s.alcoholFree)),
-      drinking: summarizeDays(summaries.filter((s) => !s.alcoholFree)),
+      alcoholFree: summarizeDays(alcoholFreeCalendar),
+      drinking: summarizeDays(drinkingCalendar),
     },
     adaptiveTdee,
   };

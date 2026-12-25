@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "AI analysis isn't set up. Add GOOGLE_GENERATIVE_AI_API_KEY to .env and restart, or log this meal manually.",
+          "AI analysis isn't set up. Set OPENROUTER_API_KEY or GOOGLE_GENERATIVE_AI_API_KEY and restart, or log this meal manually.",
       },
       { status: 503 }
     );

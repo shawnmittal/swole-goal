@@ -137,12 +137,24 @@ async function loadLifting(localDate: string, today: string) {
   ]);
   const setSummaries = await getWorkoutSetSummaries(dayWorkouts.map((x) => x.id));
 
+  const programWeekWorkouts = active
+    ? await db
+        .select({ id: workouts.id })
+        .from(workouts)
+        .where(
+          and(
+            eq(workouts.programId, active.program.id),
+            eq(workouts.programWeek, active.program.currentWeek),
+            isNotNull(workouts.endedAt),
+            gte(workouts.startedAt, active.program.startedAt ?? "")
+          )
+        )
+    : [];
+
   return {
     activeProgram: active?.program ?? null,
     upNextTemplate: active?.upNext ? { ...active.upNext, exercises: upNextExercises } : null,
-    completedThisWeek: active
-      ? weekWorkouts.filter((x) => x.programId === active.program.id).length
-      : weekWorkouts.length,
+    completedThisWeek: active ? programWeekWorkouts.length : weekWorkouts.length,
     todayWorkouts: dayWorkouts.map((x) => ({ ...x, exercises: setSummaries.get(x.id) ?? [] })),
     activeUnfinishedWorkout: unfinished ?? null,
   };

@@ -62,7 +62,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!program) return NextResponse.json({ error: "Program not found." }, { status: 404 });
   if (!isGeminiConfigured()) {
     return NextResponse.json(
-      { error: "Gemini is not configured. Add GOOGLE_GENERATIVE_AI_API_KEY to .env to adjust plans." },
+      { error: "AI is not configured. Set OPENROUTER_API_KEY or GOOGLE_GENERATIVE_AI_API_KEY to adjust plans." },
       { status: 503 }
     );
   }

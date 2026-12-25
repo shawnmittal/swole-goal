@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "Gemini isn't configured. Add GOOGLE_GENERATIVE_AI_API_KEY to .env and restart the server to enable the AI Coach.",
+          "AI provider isn't configured. Set OPENROUTER_API_KEY or GOOGLE_GENERATIVE_AI_API_KEY and restart to enable the AI Coach.",
       },
       { status: 503 }
     );

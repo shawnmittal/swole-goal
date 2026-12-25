@@ -424,6 +424,10 @@ interface ResolvedDay {
   exercises: ResolvedTemplateExercise[];
 }
 
+const clampInt = (n: number, min: number, max: number) =>
+  Math.min(max, Math.max(min, Math.round(n)));
+const clampNum = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
+
 /** Turns AI output into insertable rows, mapping every movement to a library exercise. */
 async function resolveProgramDays(result: TrainingProgramAIResult): Promise<ResolvedDay[]> {
   const days: ResolvedDay[] = [];
@@ -433,16 +437,19 @@ async function resolveProgramDays(result: TrainingProgramAIResult): Promise<Reso
     const items: ResolvedTemplateExercise[] = [];
     for (const ai of day.exercises) {
       const exercise = await resolveOrCreateExercise(ai);
+      const sets = clampInt(ai.targetSets, 1, 8);
+      const repA = clampInt(ai.targetRepMin, 1, 40);
+      const repB = clampInt(ai.targetRepMax, 1, 40);
 
       // Sets are logged per exercise, so a movement may appear only once per day.
       const duplicate = items.find((i) => i.exerciseId === exercise.id);
       if (duplicate) {
-        duplicate.targetSets = Math.min(8, (duplicate.targetSets ?? 0) + ai.targetSets);
+        duplicate.targetSets = Math.min(8, (duplicate.targetSets ?? 0) + sets);
         continue;
       }
 
       const substituteIds: string[] = [];
-      for (const substitute of ai.substitutes) {
+      for (const substitute of ai.substitutes.slice(0, 2)) {
         if (!substitute.trim()) continue;
         const match = await resolveOrCreateExercise({
           exerciseName: substitute,
@@ -456,13 +463,13 @@ async function resolveProgramDays(result: TrainingProgramAIResult): Promise<Reso
       items.push({
         exerciseId: exercise.id,
         sortOrder: items.length,
-        targetSets: ai.targetSets,
-        targetRepMin: Math.min(ai.targetRepMin, ai.targetRepMax),
-        targetRepMax: Math.max(ai.targetRepMin, ai.targetRepMax),
-        targetRir: ai.targetRir,
-        restSeconds: ai.restSeconds,
+        targetSets: sets,
+        targetRepMin: Math.min(repA, repB),
+        targetRepMax: Math.max(repA, repB),
+        targetRir: clampInt(ai.targetRir, 0, 5),
+        restSeconds: clampInt(ai.restSeconds, 30, 300),
         progressionRule: ai.progressionRule,
-        weightIncrementLb: ai.weightIncrementLb,
+        weightIncrementLb: clampNum(ai.weightIncrementLb, 2.5, 20),
         coachingCue: ai.coachingCue,
         substituteExerciseIdsJson: JSON.stringify(substituteIds),
       });
@@ -470,7 +477,7 @@ async function resolveProgramDays(result: TrainingProgramAIResult): Promise<Reso
     days.push({
       dayIndex: index + 1,
       name: day.name,
-      estimatedMinutes: day.estimatedMinutes,
+      estimatedMinutes: clampInt(day.estimatedMinutes, 20, 120),
       description: day.description,
       exercises: items,
     });
@@ -490,6 +497,7 @@ export async function createProgramFromAI(
   const days = await resolveProgramDays(result);
   const programId = generateId("prog");
 
+  const durationWeeks = clampInt(result.durationWeeks, 4, 16);
   db.transaction((tx) => {
     tx.insert(trainingPrograms)
       .values({
@@ -498,8 +506,8 @@ export async function createProgramFromAI(
         goalFocus: intake.goalFocus,
         splitType: result.splitType,
         daysPerWeek: days.length,
-        durationWeeks: result.durationWeeks,
-        deloadWeek: sanitizeDeloadWeek(result.deloadWeek, result.durationWeeks),
+        durationWeeks,
+        deloadWeek: sanitizeDeloadWeek(result.deloadWeek, durationWeeks),
         aiIntakeJson: JSON.stringify(intake),
         aiRationale: result.rationale,
         createdAt: new Date().toISOString(),
@@ -546,14 +554,15 @@ export async function applyRefinedProgram(
     }
     const refinements = Array.isArray(intake.refinements) ? intake.refinements : [];
 
+    const durationWeeks = clampInt(result.durationWeeks, 4, 16);
     tx.update(trainingPrograms)
       .set({
         name: result.programName,
         splitType: result.splitType,
         daysPerWeek: days.length,
-        durationWeeks: result.durationWeeks,
-        currentWeek: Math.min(program.currentWeek, result.durationWeeks),
-        deloadWeek: sanitizeDeloadWeek(result.deloadWeek, result.durationWeeks),
+        durationWeeks,
+        currentWeek: Math.min(program.currentWeek, durationWeeks),
+        deloadWeek: sanitizeDeloadWeek(result.deloadWeek, durationWeeks),
         aiRationale: result.rationale,
         aiIntakeJson: JSON.stringify({ ...intake, refinements: [...refinements, instruction] }),
       })
@@ -998,7 +1007,8 @@ export function patchAndFinishWorkoutAtomic(
               and(
                 eq(workouts.programId, program.id),
                 eq(workouts.programWeek, program.currentWeek),
-                isNotNull(workouts.endedAt)
+                isNotNull(workouts.endedAt),
+                gte(workouts.startedAt, program.startedAt ?? "")
               )
             )
             .all();
