@@ -35,11 +35,11 @@ html.light {
   --border: #e4e4e7;
   --text: #09090b;
   --muted: #52525b;
-  --accent: #059669;
-  --accent-strong: #047857;
+  --accent: #2563eb;
+  --accent-strong: #1d4ed8;
   --scrollbar-thumb: #d4d4d8;
   --scrollbar-thumb-hover: #a1a1aa;
-  --chart-accent: #059669;
+  --chart-accent: #2563eb;
   --chart-grid: #e4e4e7;
   --chart-tick: #52525b;
   --chart-raw: #71717a;
@@ -59,12 +59,12 @@ html.light {
   --color-zinc-100: #09090b;
   --color-zinc-50: #09090b;
 
-  /* Deepen pastel accent shades for accessible contrast on light backgrounds */
-  --color-emerald-600: #047857;
-  --color-emerald-500: #059669;
-  --color-emerald-400: #059669;
-  --color-emerald-300: #047857;
-  --color-emerald-200: #065f46;
+  /* Cobalt-blue primary accent matching night mode, deepened for crisp contrast on light surfaces */
+  --color-emerald-600: #1e40af;
+  --color-emerald-500: #2563eb;
+  --color-emerald-400: #2563eb;
+  --color-emerald-300: #1d4ed8;
+  --color-emerald-200: #1e40af;
 
   --color-amber-500: #d97706;
   --color-amber-400: #d97706;
@@ -103,7 +103,7 @@ html.light {
   }
 }
 
-/* Crisp white text on primary CTA buttons/badges across both dark (blue) and light (emerald) modes */
+/* Crisp white text on primary cobalt-blue CTA buttons/badges across both dark and light modes */
 .bg-emerald-500.text-zinc-950 {
   color: #ffffff;
 }
@@ -114,6 +114,10 @@ html.dark .bg-emerald-500.text-zinc-950 {
 
 html.dark .bg-emerald-500.text-zinc-950:hover {
   background-color: #3b82f6;
+}
+
+html.light .bg-emerald-500.text-zinc-950:hover {
+  background-color: #1d4ed8;
 }
 
 /* Soft card elevation in light mode */
