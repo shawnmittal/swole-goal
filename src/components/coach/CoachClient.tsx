@@ -542,13 +542,19 @@ function CheckInPanel() {
             <Dumbbell className="mt-0.5 h-4 w-4 shrink-0 text-violet-400" />
             {review.trainingNote}
           </p>
-          <Button className="w-full" onClick={apply} disabled={applyState !== "idle" || running}>
+          <Button
+            className="w-full"
+            onClick={apply}
+            disabled={applyState !== "idle" || running || !result?.data.sufficient}
+          >
             {applyState === "applied" && <Check className="h-4 w-4" />}
-            {applyState === "applied"
-              ? "Targets applied"
-              : applyState === "saving"
-                ? "Applying…"
-                : "Apply Targets"}
+            {!result?.data.sufficient
+              ? "Needs 10+ food & 4+ weigh-in days to apply"
+              : applyState === "applied"
+                ? "Targets applied"
+                : applyState === "saving"
+                  ? "Applying…"
+                  : "Apply Targets"}
           </Button>
         </div>
       )}

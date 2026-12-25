@@ -29,7 +29,7 @@ If `OPENROUTER_API_KEY` is unset, Swole Goal automatically falls back to direct 
 
 ## Deployment (Local k3s + Tailscale)
 
-Kubernetes manifests live in [k8s/](k8s/) (`swole-goal` namespace, 1-replica `StatefulSet` backed by a `5Gi` `local-path` PVC at `/app/data`, `NodePort 30862`, and `OPENROUTER_API_KEY` from `swole-goal-secrets`).
+Kubernetes manifests live in [k8s/](k8s/) (`swole-goal` namespace, 1-replica `StatefulSet` backed by a `5Gi` `local-path` PVC with `Retain` reclaim policy at `/app/data`, private `ClusterIP 10.43.30.43`—never exposed on LAN NodePorts—`OPENROUTER_API_KEY` from `swole-goal-secrets`, and a nightly off-node backup `CronJob`).
 
 ### Build, Push & Roll Out
 ```bash
@@ -42,7 +42,7 @@ kubectl rollout status statefulset/swole-goal -n swole-goal
 
 ### Expose Privately Over Tailscale HTTPS
 ```bash
-tailscale serve --bg --https=8448 http://127.0.0.1:30862
+tailscale serve --bg --https=8448 http://10.43.30.43:3000
 tailscale serve status
 ```
 
@@ -81,8 +81,8 @@ The server listens on `http://127.0.0.1:3000` and automatically initializes `./d
 ---
 
 ## Backups & Data Export
-- **In-app:** Download full JSON or CSV exports anytime from **Progress** or **Settings**.
-- **Automated SQLite Backup:** Run `./scripts/backup-db.sh` (or schedule it nightly) to create safe online WAL backups in `./data/backups/` (retains 30 backups).
+- **Automated Nightly Off-Node Backups (k3s):** [k8s/backup-cronjob.yaml](k8s/backup-cronjob.yaml) runs `/app/scripts/backup-db.sh` nightly at `02:30`, creating a WAL-safe `sqlite3 .backup` snapshot (verified with `PRAGMA integrity_check`) and rsyncing both the database and `/app/data/uploads/` off-node to `ainuc` (`/mnt/backup/incoming/swole-goal/`).
+- **In-app Export:** Download portable JSON/CSV exports anytime from **Progress** or **Settings**.
 
 ---
 

@@ -176,6 +176,7 @@ export const ParsedWorkoutSetsSchema = z.object({
         z.object({
           weightLb: z.number().min(0),
           reps: z.number().int().min(0),
+          durationSec: z.number().int().min(0).max(86_400).nullable().optional(),
           setType: z.enum(["warmup", "working", "dropset", "failure"]).default("working"),
           rpe: z.number().min(1).max(10).nullable(),
         })

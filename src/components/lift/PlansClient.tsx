@@ -265,6 +265,7 @@ export function PlansClient() {
         <GeneratorForm
           aiConfigured={data.aiConfigured}
           hasActiveProgram={data.activeProgress !== null}
+          onRefresh={notifyDataChanged}
           onCreated={(program) => {
             setSelectedId(program.id);
             setShowForm(false);
@@ -340,10 +341,12 @@ const toggle = (list: string[], value: string) =>
 function GeneratorForm({
   aiConfigured,
   hasActiveProgram,
+  onRefresh,
   onCreated,
 }: {
   aiConfigured: boolean;
   hasActiveProgram: boolean;
+  onRefresh: () => void;
   onCreated: (program: ProgramDetail) => void;
 }) {
   const [goalFocus, setGoalFocus] = useState("recomp");
@@ -379,6 +382,8 @@ function GeneratorForm({
     } catch (e) {
       setError(messageOf(e));
       setBusy(false);
+      // Refresh in case the server finished creating the plan before a mobile disconnect.
+      onRefresh();
     }
   };
 
@@ -531,8 +536,8 @@ function GeneratorForm({
         {error && <ErrorNote>{error}</ErrorNote>}
         {!aiConfigured && (
           <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
-            Add <code>GOOGLE_GENERATIVE_AI_API_KEY</code> to <code>.env</code> and restart to
-            generate plans.
+            Add <code>OPENROUTER_API_KEY</code> (or <code>GOOGLE_GENERATIVE_AI_API_KEY</code>) to
+            enable plan generation.
           </p>
         )}
         <Button type="submit" size="lg" className="w-full" disabled={!aiConfigured}>

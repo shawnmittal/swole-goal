@@ -235,10 +235,13 @@ export function LiftClient() {
   const autoOpened = useRef(false);
 
   const load = useCallback(async () => {
-    // Sync first so a workout finished offline does not come back as "in progress".
-    await flushOfflineQueue();
+    // Trigger background sync without blocking the Lift hub on weak gym signal.
+    void flushOfflineQueue();
+    const localDraftPromise = loadResumableWorkoutDraft();
     try {
-      const data = await api<LiftHub>("/api/workouts");
+      const data = await api<LiftHub>("/api/workouts", {
+        signal: AbortSignal.timeout(8000),
+      });
       if (data.activeWorkout) {
         const mutations = await getWorkoutMutations(data.activeWorkout.id);
         const hasFailed = mutations.some((m) => m.status === "failed");
@@ -259,7 +262,7 @@ export function LiftClient() {
       if (!autoOpened.current && data.activeWorkout) setOpenWorkoutId(data.activeWorkout.id);
       autoOpened.current = true;
     } catch (e) {
-      const draft = e instanceof ApiError ? null : await loadResumableWorkoutDraft();
+      const draft = e instanceof ApiError ? null : await localDraftPromise;
       setOfflineDraft(draft);
       if (draft && !autoOpened.current) {
         autoOpened.current = true;
@@ -1129,7 +1132,9 @@ function ActiveWorkout({
     setExpanded(existing?.key ?? picked.exercise.id);
   };
 
-  const logParsed = async (entries: { exercise: Exercise; sets: SetValues[] }[]) => {
+  const logParsed = async (
+    entries: { exercise: Exercise; sets: (SetValues & { durationSec?: number | null })[] }[]
+  ) => {
     const unknown = entries.filter((e) => !cards.some((c) => c.exercise.id === e.exercise.id));
     const added = await Promise.all(unknown.map((e) => loadPerformance(e.exercise)));
     setExtras((current) => [
@@ -1139,7 +1144,11 @@ function ActiveWorkout({
     const lastCard = cards.find((c) => c.exercise.id === entries.at(-1)?.exercise.id);
     await addSets(
       entries.flatMap((e) =>
-        e.sets.map((s) => ({ ...s, durationSec: null, exerciseId: e.exercise.id }))
+        e.sets.map((s) => ({
+          ...s,
+          durationSec: s.durationSec ?? null,
+          exerciseId: e.exercise.id,
+        }))
       ),
       lastCard?.slot?.targets?.restSeconds ?? 90
     );
@@ -1564,7 +1573,9 @@ function DictationBox({
 }: {
   workoutId: string;
   unitSystem: string;
-  onParsed: (entries: { exercise: Exercise; sets: SetValues[] }[]) => Promise<void>;
+  onParsed: (
+    entries: { exercise: Exercise; sets: (SetValues & { durationSec?: number | null })[] }[]
+  ) => Promise<void>;
 }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1576,10 +1587,9 @@ function DictationBox({
     setBusy(true);
     setMessage(null);
     try {
-      const { entries } = await api<{ entries: { exercise: Exercise; sets: SetValues[] }[] }>(
-        "/api/workouts/parse",
-        { method: "POST", body: JSON.stringify({ text, workoutId }) }
-      );
+      const { entries } = await api<{
+        entries: { exercise: Exercise; sets: (SetValues & { durationSec?: number | null })[] }[];
+      }>("/api/workouts/parse", { method: "POST", body: JSON.stringify({ text, workoutId }) });
       if (entries.length === 0) {
         setMessage({ text: "No sets found. Include a weight and reps.", isError: true });
         return;
@@ -1590,7 +1600,7 @@ function DictationBox({
           .map(
             (e) =>
               `${e.exercise.name}: ${e.sets
-                .map((s) => describeSet({ ...s, durationSec: null }, unitSystem))
+                .map((s) => describeSet({ ...s, durationSec: s.durationSec ?? null }, unitSystem))
                 .join(", ")}`
           )
           .join(" · ")}`,

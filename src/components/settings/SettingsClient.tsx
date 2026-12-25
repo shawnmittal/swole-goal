@@ -23,7 +23,7 @@ import { useQuickCapture } from "@/components/layout/QuickCaptureContext";
 import { Badge, Button, Card, Input, Select } from "@/components/ui/primitives";
 import { cn, LB_PER_KG } from "@/lib/utils";
 
-const TAILSCALE_COMMAND = "tailscale serve --bg http://127.0.0.1:3000";
+const TAILSCALE_COMMAND = "tailscale serve --bg --https=8448 http://10.43.30.43:3000";
 const CM_PER_INCH = 2.54;
 
 const GOAL_MODES = [
@@ -893,28 +893,20 @@ function SystemSection({ data }: { data: SettingsPayload }) {
       <div className="space-y-6">
         <div>
           <div className="flex items-center justify-between gap-3">
-            <h3 className="text-sm font-semibold">Gemini API</h3>
+            <h3 className="text-sm font-semibold">AI Provider (OpenRouter / Gemini)</h3>
             <Badge variant={data.geminiConfigured ? "emerald" : "amber"}>
-              {data.geminiConfigured ? "Connected" : "Add key in .env"}
+              {data.geminiConfigured ? "Connected" : "Add API key"}
             </Badge>
           </div>
           {!data.geminiConfigured && (
             <div className="mt-2 space-y-2 text-sm text-zinc-400">
               <p>
-                Get a key from{" "}
-                <a
-                  href="https://aistudio.google.com/apikey"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-emerald-400 hover:underline"
-                >
-                  Google AI Studio
-                </a>
-                , add this line to <code className="text-xs text-zinc-200">.env</code>, and restart
-                the server.
+                Set <code className="text-xs text-zinc-200">OPENROUTER_API_KEY</code> (or{" "}
+                <code className="text-xs text-zinc-200">GOOGLE_GENERATIVE_AI_API_KEY</code>) in your
+                environment / k3s secret and restart the server.
               </p>
               <CopyRow
-                value="GOOGLE_GENERATIVE_AI_API_KEY=your-gemini-api-key-here"
+                value="OPENROUTER_API_KEY=your-openrouter-api-key-here"
                 label="Copy environment variable"
               />
             </div>

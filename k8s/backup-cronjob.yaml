@@ -1,0 +1,63 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: swole-goal-backup
+  namespace: swole-goal
+  labels:
+    app.kubernetes.io/name: swole-goal-backup
+spec:
+  schedule: "30 2 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 1800
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: swole-goal-backup
+        spec:
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: zarf-registry-pull
+          # Co-locate with swole-goal-0 on the node hosting the RWO PVC.
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: swole-goal
+                  topologyKey: kubernetes.io/hostname
+          containers:
+            - name: backup
+              image: 127.0.0.1:31999/swole-goal:latest
+              imagePullPolicy: IfNotPresent
+              command: ["/bin/bash", "/app/scripts/backup-db.sh"]
+              env:
+                - name: DATABASE_PATH
+                  value: "/app/data/swole-goal.db"
+                - name: UPLOADS_DIR
+                  value: "/app/data/uploads"
+                - name: BACKUP_RSYNC_TARGET
+                  value: "rsync://collector@nuc-backup-rsync.backup.svc.cluster.local/incoming/swole-goal"
+                - name: RSYNC_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: swole-goal-backup-rsync
+                      key: password
+              volumeMounts:
+                - name: data
+                  mountPath: /app/data
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: data-swole-goal-0

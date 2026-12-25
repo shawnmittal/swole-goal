@@ -632,30 +632,55 @@ export async function computeAdaptiveTdee(): Promise<AdaptiveTdeeResult> {
   const calorieFloor = getCalorieFloor(biologicalSex);
   const loggedDaysCount = days.length;
 
-  // Deduplicate to one daily sample (latest weigh-in per localDate) so multiple weigh-ins in one
-  // day cannot artificially satisfy the minimum weigh-in day requirement.
-  const dailyWeighIns = new Map<string, BodyMeasurement>();
+  // Deduplicate to daily mean scale weight per localDate so multiple weigh-ins in one day
+  // cannot inflate weigh-in day counts or skew the slope.
+  const weightsByDate = new Map<string, number[]>();
   for (const m of measurements) {
-    dailyWeighIns.set(m.localDate, m);
+    const list = weightsByDate.get(m.localDate) ?? [];
+    list.push(m.weightKg);
+    weightsByDate.set(m.localDate, list);
   }
-  const orderedDaily = [...dailyWeighIns.values()].sort((a, b) =>
-    a.localDate.localeCompare(b.localDate)
-  );
-  const inWindowDaily = orderedDaily.filter((m) => m.localDate >= windowStart);
+  const orderedDaily = [...weightsByDate.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([localDate, weights]) => ({
+      localDate,
+      meanWeightKg: weights.reduce((s, w) => s + w, 0) / weights.length,
+    }));
+  const inWindowDaily = orderedDaily.filter((d) => d.localDate >= windowStart);
   const weighInCount = inWindowDaily.length;
   const avgIntakeKcal = loggedDaysCount
     ? Math.round(days.reduce((sum, d) => sum + d.calories, 0) / loggedDaysCount)
     : null;
 
-  const baseline =
-    orderedDaily.filter((m) => m.localDate <= windowStart).at(-1) ?? inWindowDaily[0];
-  const current = inWindowDaily.at(-1);
+  // Include at most one pre-window anchor point (closest date <= windowStart) plus all in-window
+  // daily means, and compute an unbiased OLS linear regression slope (kg/day) so EWMA startup lag
+  // never understates early fat loss or lean bulk rate.
+  const preWindowAnchor = orderedDaily.filter((d) => d.localDate <= windowStart).at(-1);
+  const regressionPoints =
+    preWindowAnchor && preWindowAnchor.localDate < (inWindowDaily[0]?.localDate ?? "")
+      ? [preWindowAnchor, ...inWindowDaily]
+      : inWindowDaily;
+
+  const firstPoint = regressionPoints[0];
+  const lastPoint = regressionPoints.at(-1);
   const spanDays =
-    baseline && current ? daysBetweenLocalDates(baseline.localDate, current.localDate) : 0;
-  const dailyDeltaKg =
-    baseline?.trendWeightKg != null && current?.trendWeightKg != null && spanDays > 0
-      ? (current.trendWeightKg - baseline.trendWeightKg) / spanDays
-      : null;
+    firstPoint && lastPoint ? daysBetweenLocalDates(firstPoint.localDate, lastPoint.localDate) : 0;
+
+  let dailyDeltaKg: number | null = null;
+  if (firstPoint && regressionPoints.length >= 2 && spanDays > 0) {
+    const xs = regressionPoints.map((p) => daysBetweenLocalDates(firstPoint.localDate, p.localDate));
+    const ys = regressionPoints.map((p) => p.meanWeightKg);
+    const meanX = xs.reduce((s, x) => s + x, 0) / xs.length;
+    const meanY = ys.reduce((s, y) => s + y, 0) / ys.length;
+    let num = 0;
+    let den = 0;
+    for (let i = 0; i < xs.length; i++) {
+      const dx = xs[i] - meanX;
+      num += dx * (ys[i] - meanY);
+      den += dx * dx;
+    }
+    if (den > 0) dailyDeltaKg = num / den;
+  }
 
   const shared = {
     loggedDaysCount,

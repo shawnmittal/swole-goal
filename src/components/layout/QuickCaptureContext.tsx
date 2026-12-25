@@ -6,7 +6,8 @@ export type QuickCaptureMode = "menu" | "meal" | "scale" | "drink" | null;
 
 interface QuickCaptureContextValue {
   mode: QuickCaptureMode;
-  openCapture: (mode?: QuickCaptureMode) => void;
+  captureDate: string | null;
+  openCapture: (mode?: QuickCaptureMode, defaultDate?: string | null) => void;
   closeCapture: () => void;
   notifyDataChanged: () => void;
   dataVersion: number;
@@ -14,6 +15,7 @@ interface QuickCaptureContextValue {
 
 const QuickCaptureContext = createContext<QuickCaptureContextValue>({
   mode: null,
+  captureDate: null,
   openCapture: () => {},
   closeCapture: () => {},
   notifyDataChanged: () => {},
@@ -22,14 +24,20 @@ const QuickCaptureContext = createContext<QuickCaptureContextValue>({
 
 export function QuickCaptureProvider({ children }: { children: React.ReactNode }) {
   const [mode, setMode] = useState<QuickCaptureMode>(null);
+  const [captureDate, setCaptureDate] = useState<string | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
 
-  const openCapture = useCallback((nextMode: QuickCaptureMode = "menu") => {
-    setMode(nextMode);
-  }, []);
+  const openCapture = useCallback(
+    (nextMode: QuickCaptureMode = "menu", defaultDate?: string | null) => {
+      setCaptureDate(defaultDate ?? null);
+      setMode(nextMode);
+    },
+    []
+  );
 
   const closeCapture = useCallback(() => {
     setMode(null);
+    setCaptureDate(null);
   }, []);
 
   const notifyDataChanged = useCallback(() => {
@@ -41,9 +49,11 @@ export function QuickCaptureProvider({ children }: { children: React.ReactNode }
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        setCaptureDate(null);
         setMode((curr) => (curr ? null : "menu"));
       } else if (e.key === "Escape") {
         setMode(null);
+        setCaptureDate(null);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -52,7 +62,7 @@ export function QuickCaptureProvider({ children }: { children: React.ReactNode }
 
   return (
     <QuickCaptureContext.Provider
-      value={{ mode, openCapture, closeCapture, notifyDataChanged, dataVersion }}
+      value={{ mode, captureDate, openCapture, closeCapture, notifyDataChanged, dataVersion }}
     >
       {children}
     </QuickCaptureContext.Provider>

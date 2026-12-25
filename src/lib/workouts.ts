@@ -91,7 +91,7 @@ export interface PreviousPerformance {
     WorkoutSet,
     "id" | "setOrder" | "setType" | "weightKg" | "reps" | "durationSec" | "rpe" | "estimated1rmKg"
   >[];
-  progressionSuggestion: ProgressionSuggestion;
+  progressionSuggestion: ProgressionSuggestion | null;
 }
 
 export interface ExerciseWithPerformance {
@@ -638,9 +638,11 @@ function buildProgressionSuggestion(
   target: ProgressionTarget,
   trackingType: string,
   unitSystem: string
-): ProgressionSuggestion {
+): ProgressionSuggestion | null {
   if (trackingType === "duration") {
-    const durationSec = Math.min(...sets.map((s) => s.durationSec ?? 0)) + 5;
+    const timed = sets.map((s) => s.durationSec ?? 0).filter((sec) => sec > 0);
+    if (timed.length === 0) return null;
+    const durationSec = Math.min(...timed) + 5;
     return {
       type: "add_time",
       weightKg: 0,

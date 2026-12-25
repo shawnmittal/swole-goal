@@ -1,4 +1,5 @@
-const CACHE_NAME = "swole-goal-v6";
+const CACHE_NAME = "swole-goal-v7";
+const NAV_TIMEOUT_MS = 3000;
 const SHELL_ASSETS = [
   "/",
   "/lift",
@@ -31,6 +32,12 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
+function fetchWithTimeout(request, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(request, { signal: controller.signal }).finally(() => clearTimeout(timer));
+}
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
@@ -57,11 +64,12 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Page navigations and other same-origin GETs: network-first, cache fallback.
+  const isNavigate = request.mode === "navigate";
+  const networkPromise = isNavigate ? fetchWithTimeout(request, NAV_TIMEOUT_MS) : fetch(request);
+
   event.respondWith(
-    fetch(request)
+    networkPromise
       .then((response) => {
-        // Avoid caching RSC/flight payloads under document keys or error responses.
         const isRsc = request.headers.has("RSC") || url.searchParams.has("_rsc");
         if (response.ok && !isRsc) {
           const clone = response.clone();
@@ -74,8 +82,7 @@ self.addEventListener("fetch", (event) => {
       .catch(async () => {
         const cached = await caches.match(request);
         if (cached) return cached;
-        // Only fall back to the app shell HTML for top-level document navigations—never for JS/CSS/data.
-        if (request.mode === "navigate") {
+        if (isNavigate) {
           return (await caches.match("/")) || Response.error();
         }
         return Response.error();

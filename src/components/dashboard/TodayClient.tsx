@@ -172,8 +172,17 @@ export function TodayClient() {
         )}
       >
         <div className="space-y-4 sm:space-y-5 lg:col-span-7">
-          <MacroCard data={data} isToday={isToday} onSnap={() => openCapture("meal")} />
-          <Feed data={data} isToday={isToday} onChanged={notifyDataChanged} onSnap={() => openCapture("meal")} />
+          <MacroCard
+            data={data}
+            isToday={isToday}
+            onSnap={() => openCapture("meal", data.localDate)}
+          />
+          <Feed
+            data={data}
+            isToday={isToday}
+            onChanged={notifyDataChanged}
+            onSnap={() => openCapture("meal", data.localDate)}
+          />
         </div>
         <div className="space-y-4 sm:space-y-5 lg:col-span-5">
           <SobrietyCard
@@ -181,7 +190,7 @@ export function TodayClient() {
             data={data}
             isToday={isToday}
             onChanged={notifyDataChanged}
-            onLogDrink={() => openCapture("drink")}
+            onLogDrink={() => openCapture("drink", data.localDate)}
           />
           <LiftingCard data={data} />
           <ScaleCard data={data} onSync={() => openCapture("scale")} />

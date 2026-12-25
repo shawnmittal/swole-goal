@@ -935,7 +935,7 @@ function RefineBox({
   return (
     <div className="space-y-2">
       {question && (
-        <div className="flex gap-2.5 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3.5 py-2.5 text-sm text-sky-100">
+        <div className="flex gap-2.5 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3.5 py-2.5 text-sm text-sky-200">
           <HelpCircle className="mt-0.5 w-4 h-4 shrink-0 text-sky-300" />
           <span>{question}</span>
         </div>
@@ -1054,7 +1054,7 @@ function DraftEditor({
       </div>
 
       {draft.sanityWarning && (
-        <div className="flex gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-100">
+        <div className="flex gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
           <AlertTriangle className="mt-0.5 w-4 h-4 shrink-0 text-amber-300" />
           <span>{draft.sanityWarning}</span>
         </div>
