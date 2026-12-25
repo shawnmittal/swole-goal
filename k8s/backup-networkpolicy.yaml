@@ -1,0 +1,24 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-swole-goal-backup
+  namespace: backup
+  labels:
+    app.kubernetes.io/name: swole-goal-backup
+spec:
+  podSelector:
+    matchLabels:
+      app: nuc-backup-receiver
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: swole-goal
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: swole-goal-backup
+      ports:
+        - protocol: TCP
+          port: 873
