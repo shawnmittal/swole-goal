@@ -300,6 +300,26 @@ export function LiftClient() {
     [notifyDataChanged]
   );
 
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const cancelWorkout = useCallback(
+    async (workoutId: string) => {
+      setCancellingId(workoutId);
+      setError(null);
+      try {
+        await discardWorkoutMutations(workoutId);
+        await sendOrQueue({ method: "DELETE", url: `/api/workouts/${workoutId}`, workoutId });
+        await clearWorkoutDraft(workoutId);
+        setOfflineDraft((curr) => (curr?.workoutId === workoutId ? null : curr));
+        notifyDataChanged();
+      } catch (e) {
+        setError(errorMessage(e));
+      } finally {
+        setCancellingId(null);
+      }
+    },
+    [notifyDataChanged]
+  );
+
   const unitSystem = hub?.unitSystem ?? "imperial";
 
   return (
@@ -331,9 +351,19 @@ export function LiftClient() {
                   {offlineDraft.sets.length} sets saved on this device
                 </p>
               </div>
-              <Button size="lg" onClick={() => setOpenWorkoutId(offlineDraft.workoutId)}>
-                <Play className="h-5 w-5" /> Resume workout
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="lg"
+                  variant="danger"
+                  disabled={cancellingId === offlineDraft.workoutId}
+                  onClick={() => void cancelWorkout(offlineDraft.workoutId)}
+                >
+                  Cancel
+                </Button>
+                <Button size="lg" onClick={() => setOpenWorkoutId(offlineDraft.workoutId)}>
+                  <Play className="h-5 w-5" /> Resume workout
+                </Button>
+              </div>
             </Card>
           )}
 
@@ -348,11 +378,13 @@ export function LiftClient() {
               hub={hub}
               unitSystem={unitSystem}
               starting={starting}
+              cancellingId={cancellingId}
               onStart={startWorkout}
               onResume={(id) => {
                 unlockAudio();
                 setOpenWorkoutId(id);
               }}
+              onCancel={(id) => void cancelWorkout(id)}
               onChanged={notifyDataChanged}
             />
           )}
@@ -390,18 +422,23 @@ function HubContent({
   hub,
   unitSystem,
   starting,
+  cancellingId,
   onStart,
   onResume,
+  onCancel,
   onChanged,
 }: {
   hub: LiftHub;
   unitSystem: string;
   starting: string | null;
+  cancellingId: string | null;
   onStart: (options: { templateId?: string; name?: string }) => void;
   onResume: (workoutId: string) => void;
+  onCancel: (workoutId: string) => void;
   onChanged: () => void;
 }) {
   const [customName, setCustomName] = useState("");
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const { activeProgram, upNext, activeWorkout } = hub;
   const otherTemplates = [
     ...(activeProgram?.templates.filter((t) => t.id !== upNext?.id) ?? []),
@@ -420,9 +457,44 @@ function HubContent({
                 <h2 className="mt-2 text-lg font-semibold">{activeWorkout.name}</h2>
                 <p className="text-sm text-zinc-400">{activeWorkout.sets.length} sets logged</p>
               </div>
-              <Button size="lg" onClick={() => onResume(activeWorkout.id)}>
-                <Play className="h-5 w-5" /> Resume workout
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                {confirmCancel ? (
+                  <>
+                    <Button
+                      size="md"
+                      variant="danger"
+                      disabled={cancellingId === activeWorkout.id}
+                      onClick={() => {
+                        setConfirmCancel(false);
+                        onCancel(activeWorkout.id);
+                      }}
+                    >
+                      {cancellingId === activeWorkout.id ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-4 w-4" />
+                      )}
+                      Confirm cancel
+                    </Button>
+                    <Button size="md" variant="ghost" onClick={() => setConfirmCancel(false)}>
+                      Keep
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button
+                      size="lg"
+                      variant="danger"
+                      onClick={() => setConfirmCancel(true)}
+                    >
+                      <X className="h-4 w-4" /> Cancel
+                    </Button>
+                    <Button size="lg" onClick={() => onResume(activeWorkout.id)}>
+                      <Play className="h-5 w-5" /> Resume
+                    </Button>
+                  </>
+                )}
+              </div>
             </div>
           </Card>
         )}
@@ -845,6 +917,8 @@ function ActiveWorkout({
   const [expanded, setExpanded] = useState<string | null>(null);
   const [picker, setPicker] = useState<PickerState>(null);
   const [finishing, setFinishing] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -1131,9 +1205,19 @@ function ActiveWorkout({
               <SyncBadge />
             </div>
           </div>
-          <Button onClick={() => setFinishing(true)}>
-            <Flag className="h-4 w-4" /> Finish
-          </Button>
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-10 text-rose-400 hover:bg-rose-500/15 hover:text-rose-300"
+              onClick={() => setConfirmCancel(true)}
+            >
+              Cancel
+            </Button>
+            <Button onClick={() => setFinishing(true)}>
+              <Flag className="h-4 w-4" /> Finish
+            </Button>
+          </div>
         </div>
         {rest && <RestTimer rest={rest} onChange={setRest} />}
       </div>
@@ -1198,6 +1282,15 @@ function ActiveWorkout({
         <Plus className="h-5 w-5" /> Add exercise
       </Button>
 
+      <Button
+        variant="ghost"
+        size="md"
+        className="w-full text-rose-400 hover:bg-rose-500/10 hover:text-rose-300"
+        onClick={() => setConfirmCancel(true)}
+      >
+        <Trash2 className="h-4 w-4" /> Cancel & discard workout
+      </Button>
+
       {toast && (
         <div
           role="status"
@@ -1222,6 +1315,42 @@ function ActiveWorkout({
           onPick={(choice) => void pickExercise(choice)}
           onClose={() => setPicker(null)}
         />
+      )}
+
+      {confirmCancel && (
+        <Modal open onClose={() => setConfirmCancel(false)} title="Cancel workout?">
+          <div className="space-y-4">
+            <p className="text-sm text-zinc-300">
+              {sets.length === 0
+                ? "No sets have been logged yet. Cancel and discard this session?"
+                : `You have ${sets.length} logged ${sets.length === 1 ? "set" : "sets"} in "${workout.name}". Cancelling will permanently delete this session and its sets.`}
+            </p>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <Button
+                variant="outline"
+                disabled={cancelling}
+                onClick={() => setConfirmCancel(false)}
+              >
+                Keep working out
+              </Button>
+              <Button
+                variant="danger"
+                disabled={cancelling}
+                onClick={() => {
+                  setCancelling(true);
+                  void discard().finally(() => setCancelling(false));
+                }}
+              >
+                {cancelling ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Trash2 className="h-4 w-4" />
+                )}
+                Cancel workout
+              </Button>
+            </div>
+          </div>
+        </Modal>
       )}
 
       {finishing && (
