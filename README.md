@@ -2,67 +2,72 @@
 
 # Swole Goal
 
-A personal, local-first, AI-assisted fitness application built for **iPhone (installable PWA)** and **Desktop Web**, hosted locally and accessed privately over **Tailscale**. Powered by **Google Gemini** (`gemini-2.5-flash` & `gemini-2.5-pro`).
+A personal, local-first, AI-assisted fitness application built for **iPhone (installable PWA)** and **Desktop Web**, deployed on a local **k3s** cluster and accessed privately over **Tailscale**. Powered by **Google Gemini via OpenRouter** (**`google/gemini-4-neon`** for coaching & weekly adaptive check-ins, and **`google/gemini-3.8-flash`** for fast multimodal vision parsing & lifting plan generation/edits; direct Google Gemini API keys are also supported).
 
 ## Features
-- **AI Photo Calorie & Macro Logging:** Snap a meal photo, nutrition label, or type/dictate what you ate -> Gemini Flash returns structured items, macros, and explicit assumptions -> refine conversationally (*"half the rice, chicken thigh"*) -> save frequent meals to **My Meals** for 1-tap logging.
+- **AI Photo Calorie & Macro Logging:** Snap a meal photo, nutrition label, or type/dictate what you ate -> `google/gemini-3.8-flash` returns structured items, macros, and explicit assumptions -> refine conversationally (*"half the rice, chicken thigh"*) -> save frequent meals to **My Meals** for 1-tap logging.
 - **Alcohol-Free Savings Tracker:** Live dollars saved, empty calories avoided (and equivalent lbs of body fat), current/longest streaks, custom reward milestones, and a 35-day visual calendar.
-- **AI Weightlifting Plan Generator & Gym Mode:** Tell Gemini Pro your goal, days/week, equipment, session length, and injuries -> generates an 8–12 week program mapped to your exercise library -> tweak via chat -> track week-by-week with **"Up Next"** sessions, inline previous weights/reps, automatic double-progression targets, 1-tap substitute swaps, rest timer with audio cue, PR detection, AI set dictation, and **IndexedDB offline gym sync**.
+- **AI Weightlifting Plan Generator & Gym Mode:** Tell Gemini your goal, days/week, equipment, session length, and injuries -> generates an 8–12 week program mapped to your exercise library -> tweak in plain language (with NDJSON keepalive streaming for mobile reliability) -> track week-by-week with **"Up Next"** sessions, inline previous weights/reps, automatic double-progression targets, 1-tap substitute swaps, rest timer with audio cue, PR detection, AI set dictation, and **IndexedDB offline gym sync**.
 - **GE Smart Scale Body Composition Sync:** Automatically ingests weigh-ins from **GE Fit Profile -> Apple Health -> iOS Shortcut webhook** over Tailscale, plus a **Gemini Fit Profile screenshot parser** for full BIA metrics (Body Fat %, Lean/Muscle Mass, Water %, Bone Mass, Visceral Fat, BMR, Metabolic Age) and **EWMA trend weight** smoothing.
-- **Streaming AI Coach & Adaptive TDEE Check-Ins:** Gemini Pro coach grounded in your real 14-day logs + weekly adaptive calorie/macro adjustments with 1-tap approval.
+- **Streaming AI Coach & Adaptive TDEE Check-Ins:** **`google/gemini-4-neon`** coach grounded in your real 14-day logs + weekly adaptive calorie/macro adjustments with 1-tap approval.
+- **Light, Blue Night & System Themes:** 1-tap Sun/Moon toggle in the header/sidebar and Light/Dark/System selector in Settings, with zero-flash boot and iOS status bar `theme-color` sync.
 
 ---
 
-## Quick Start (Local)
+## AI Models & Provider Configuration
 
-### 1. Configure Environment
-```bash
-cp .env.example .env
-```
-Edit `.env` and add your Gemini API key (`GOOGLE_GENERATIVE_AI_API_KEY`, available at [aistudio.google.com/apikey](https://aistudio.google.com/apikey)).
+Configured via environment variables (see [.env.example](.env.example)):
 
-### 2. Run Locally (Node.js)
-```bash
-npm install
-npm rebuild better-sqlite3 sharp esbuild
-npm run build
-npm run start
-```
-*(Or use `npm run dev` for development.)* The app listens strictly on `http://127.0.0.1:3000` and automatically initializes `./data/swole-goal.db` and `./data/uploads/` on first boot.
+| Role | Default (OpenRouter) | Used For |
+| :--- | :--- | :--- |
+| **`OPENROUTER_PRO_MODEL`** | `google/gemini-4-neon` | Streaming AI Coach (`/coach`), Weekly Adaptive TDEE Check-In |
+| **`OPENROUTER_FLASH_MODEL`** | `google/gemini-3.8-flash` | Meal & label photo analysis/refinement, GE Fit Profile screenshot OCR, AI lifting plan generation & tweaks, workout set dictation |
 
-### 3. Or Run with Docker Compose
-```bash
-docker compose up -d --build
-```
-All data (SQLite database + compressed meal/scale photos + backups) is persisted in `./data`.
+If `OPENROUTER_API_KEY` is unset, Swole Goal automatically falls back to direct Google Gemini via `GOOGLE_GENERATIVE_AI_API_KEY`.
 
-### 4. Deploy to Local k3s Cluster (OpenRouter + Tailscale)
-Manifests live in [k8s/](k8s/). Build/push to the local registry and roll out:
+---
+
+## Deployment (Local k3s + Tailscale)
+
+Kubernetes manifests live in [k8s/](k8s/) (`swole-goal` namespace, 1-replica `StatefulSet` backed by a `5Gi` `local-path` PVC at `/app/data`, `NodePort 30862`, and `OPENROUTER_API_KEY` from `swole-goal-secrets`).
+
+### Build, Push & Roll Out
 ```bash
 docker build -t 127.0.0.1:31999/swole-goal:latest .
 docker push 127.0.0.1:31999/swole-goal:latest
 kubectl apply -f k8s/
 kubectl rollout restart statefulset/swole-goal -n swole-goal
+kubectl rollout status statefulset/swole-goal -n swole-goal
 ```
-Expose over Tailscale HTTPS:
+
+### Expose Privately Over Tailscale HTTPS
 ```bash
 tailscale serve --bg --https=8448 http://127.0.0.1:30862
-```
-
----
-
-## Private Access Over Tailscale (iPhone + Desktop)
-
-Expose Swole Goal privately over your tailnet with automatic trusted HTTPS (required by iOS Safari for PWA installation, Service Workers, and camera access):
-
-```bash
-tailscale serve --bg http://127.0.0.1:3000
 tailscale serve status
 ```
 
-1. **Install on iPhone:** Open your Tailscale HTTPS URL (`https://<host>.<tailnet>.ts.net`) in **Safari**, tap **Share -> Add to Home Screen**.
-2. **Optional Tailscale Lock-Down:** Set `ALLOWED_TAILSCALE_LOGIN=your@email.com` in `.env` so only your Tailscale identity can access the app.
+1. **Install on iPhone:** Open your Tailscale HTTPS URL (`https://<host>.<tailnet>.ts.net:8448`) in **Safari**, tap **Share -> Add to Home Screen**.
+2. **Optional Tailscale Lock-Down:** Set `ALLOWED_TAILSCALE_LOGIN=your@email.com` to restrict access to a single Tailscale identity.
 3. **Gym & Restaurant Access:** Enable **VPN On Demand** in the Tailscale iOS app so your PWA and iOS Shortcuts work automatically anywhere.
+
+---
+
+## Local Development (Node.js or Docker Compose)
+
+```bash
+cp .env.example .env
+# Add OPENROUTER_API_KEY (or GOOGLE_GENERATIVE_AI_API_KEY) to .env
+
+npm install
+npm rebuild better-sqlite3 sharp esbuild
+npm run dev
+```
+
+Or run with Docker Compose:
+```bash
+docker compose up -d --build
+```
+The server listens on `http://127.0.0.1:3000` and automatically initializes `./data/swole-goal.db` (SQLite WAL) and `./data/uploads/` on first boot.
 
 ---
 
@@ -77,9 +82,9 @@ tailscale serve status
 
 ## Backups & Data Export
 - **In-app:** Download full JSON or CSV exports anytime from **Progress** or **Settings**.
-- **Automated SQLite Backup:** Run `./scripts/backup-db.sh` (or add it to `crontab` nightly) to create safe online WAL backups in `./data/backups/` (retains 30 backups).
+- **Automated SQLite Backup:** Run `./scripts/backup-db.sh` (or schedule it nightly) to create safe online WAL backups in `./data/backups/` (retains 30 backups).
 
 ---
 
 ## Architecture Reference
-See [docs/technical-design.md](docs/technical-design.md) for the full technical design, database schema, AI contracts, and calculations.
+See [docs/technical-design.md](docs/technical-design.md) for the technical design, database schema, AI contracts, and calculations.
