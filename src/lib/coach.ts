@@ -2,8 +2,6 @@ import { and, asc, desc, eq, gte, inArray, isNotNull, lt, lte } from "drizzle-or
 import { z } from "zod";
 import { db } from "@/db";
 import {
-  alcoholLogs,
-  alcoholSettings,
   bodyMeasurements,
   dailySummaries,
   exercises,
@@ -15,8 +13,6 @@ import {
   workoutTemplateExercises,
   workoutTemplates,
   workouts,
-  type AlcoholLog,
-  type AlcoholSettings,
   type GoalPeriod,
   type TrainingProgram,
   type WorkoutTemplate,
@@ -28,7 +24,6 @@ import {
   type AdaptiveTdeeResult,
 } from "@/lib/body-comp";
 import {
-  daysBetweenLocalDates,
   displayWeightNumber,
   getLocalDateString,
   shiftLocalDate,
@@ -68,39 +63,6 @@ export function startOfLocalWeek(localDate: string): string {
 /** 0 = Sunday … 6 = Saturday */
 function weekdayOf(localDate: string): number {
   return new Date(`${localDate}T00:00:00Z`).getUTCDay();
-}
-
-/** Streak and cumulative savings as of `localDate`. A slip resets the streak, never the savings. */
-export function computeSobriety(
-  settings: AlcoholSettings | undefined,
-  logs: AlcoholLog[],
-  localDate: string
-) {
-  if (!settings) {
-    return { currentStreakDays: 0, netMoneySavedCents: 0, emptyKcalAvoided: 0 };
-  }
-  const start = settings.sobrietyStartDate;
-  const days = Math.max(0, daysBetweenLocalDates(start, localDate) + 1);
-  const relevant = logs.filter((l) => l.localDate >= start && l.localDate <= localDate);
-
-  const spent = relevant.reduce((sum, l) => sum + l.spendCents, 0);
-  const drankKcal = relevant.reduce((sum, l) => sum + l.calories, 0);
-  const lastDrank = relevant
-    .filter((l) => l.status === "drank")
-    .reduce<string | null>((max, l) => (!max || l.localDate > max ? l.localDate : max), null);
-
-  return {
-    currentStreakDays: lastDrank ? daysBetweenLocalDates(lastDrank, localDate) : days,
-    netMoneySavedCents: Math.max(
-      0,
-      Math.round((days * settings.baselineWeeklySpendCents) / 7) - spent
-    ),
-    emptyKcalAvoided: Math.max(
-      0,
-      Math.round((days * settings.baselineDrinksPerWeek * settings.avgKcalPerDrink) / 7) -
-        drankKcal
-    ),
-  };
 }
 
 /** Active program, its ordered templates, and whichever session comes next. */
@@ -226,7 +188,7 @@ export async function assembleCoachContext() {
   // Finished days only: today's partial totals are reported separately in todayNutrition.
   const since = shiftLocalDate(today, -14);
 
-  const [goal, meals, summaries, measurements, recentWorkouts, active, [alcSettings], alcLogs] =
+  const [goal, meals, summaries, measurements, recentWorkouts, active] =
     await Promise.all([
       getGoalForDate(today),
       db
@@ -246,8 +208,6 @@ export async function assembleCoachContext() {
         .limit(5),
       db.select().from(workouts).orderBy(desc(workouts.startedAt)).limit(5),
       getActiveProgram(today),
-      db.select().from(alcoholSettings).where(eq(alcoholSettings.id, 1)),
-      db.select().from(alcoholLogs).orderBy(desc(alcoholLogs.localDate)),
     ]);
 
   const [setSummaries, upNextExercises] = await Promise.all([
@@ -311,14 +271,13 @@ export async function assembleCoachContext() {
       ),
     },
     last14Days: {
-      columns: "date,kcal,proteinG,alcoholFree,trained (null kcal = nothing logged)",
+      columns: "date,kcal,proteinG,trained (null kcal = nothing logged)",
       rows: summaries.map((s) => {
         const logged = s.calories > 0;
         return [
           s.localDate.slice(5),
           logged ? s.calories : null,
           logged ? Math.round(s.proteinG) : null,
-          s.alcoholFree ? 1 : 0,
           s.workoutCompleted ? 1 : 0,
         ];
       }),
@@ -359,41 +318,21 @@ export async function assembleCoachContext() {
         ),
       },
     },
-    sobriety: alcSettings
-      ? {
-          startDate: alcSettings.sobrietyStartDate,
-          ...computeSobrietyForCoach(alcSettings, alcLogs, today),
-          baseline: `${alcSettings.baselineDrinksPerWeek} drinks/wk, $${(alcSettings.baselineWeeklySpendCents / 100).toFixed(0)}/wk`,
-          recentDrinkingDays: alcLogs
-            .filter((l) => l.status === "drank" && l.localDate >= since && l.localDate <= today)
-            .map((l) => `${l.localDate.slice(5)}: ${l.drinkCount} drinks, ${l.calories} kcal`),
-        }
-      : null,
-  };
-}
-
-function computeSobrietyForCoach(settings: AlcoholSettings, logs: AlcoholLog[], today: string) {
-  const s = computeSobriety(settings, logs, today);
-  return {
-    streakDays: s.currentStreakDays,
-    moneySavedUsd: Math.round(s.netMoneySavedCents / 100),
-    kcalAvoided: s.emptyKcalAvoided,
   };
 }
 
 export type CoachContext = Awaited<ReturnType<typeof assembleCoachContext>>;
 
-export const COACH_SYSTEM_PROMPT = `You are the Swole Goal coach: a concise, motivating, evidence-based personal fitness and nutrition coach for one person. Every message comes with a JSON briefing of their real data: macro targets and intake, GE smart-scale body composition, lifting log and program, and alcohol-free savings.
+export const COACH_SYSTEM_PROMPT = `You are the Swole Goal coach: a concise, motivating, evidence-based personal fitness and nutrition coach for one person. Every message comes with a JSON briefing of their real data: macro targets and intake, GE smart-scale body composition, and lifting log and program.
 
 Ground rules:
-- Use their actual numbers. Quote the specific calories, grams, weights, reps, dates or dollars behind your advice. Never give generic boilerplate when the briefing has the figure.
+- Use their actual numbers. Quote the specific calories, grams, weights, reps, or dates behind your advice. Never give generic boilerplate when the briefing has the figure.
 - Never invent data. If something is missing or too sparse to judge, say so in one sentence and name what to log next. Days with null kcal were not logged; they are not fasting days.
 - Protein first, then calories, then carbs and fat. For meal ideas, give 2-3 concrete options with portions and approximate kcal and protein that fit what is REMAINING today, and account for the local time.
 - Judge body weight by the trend weight, not single weigh-ins. Consumer scale body fat and lean mass readings are noisy (hydration, time of day), so only draw conclusions from multi-week direction.
 - For lifting, reason from logged top sets and e1RM. Prefer small changes: add reps before load, adjust sets, manage fatigue, check sleep, protein and calories, or swap a variation.
-- On alcohol, celebrate the streak, money saved and calories avoided. If they slipped, be matter-of-fact and supportive, never shaming; their cumulative savings still count.
 - Use the weight unit given in the briefing.
-- Do not recommend crash diets or fewer than 1400 kcal per day. For injury pain, disordered eating, or alcohol withdrawal symptoms, recommend a qualified professional.
+- Do not recommend crash diets or fewer than 1400 kcal per day. For injury pain or disordered eating, recommend a qualified professional.
 
 Style: lead with the answer. Usually under 200 words. Plain, warm and direct. Light Markdown only: short paragraphs, **bold** for key numbers, and "-" bullets. No tables. End with one clear next action when it helps.`;
 
@@ -453,7 +392,6 @@ export async function computeAdaptiveTdee(today: string, _goal: GoalPeriod | nul
     avgProteinG,
     weeklyTrendDeltaKg: canonical.weeklyRateKg,
     workoutsCompleted: days.filter((d) => d.workoutCompleted).length,
-    alcoholFreeDays: days.filter((d) => d.alcoholFree).length,
     daysTracked: days.length,
     estimatedTdeeKcal: canonical.estimatedTdeeKcal,
     hasEnoughData: canonical.hasEnoughData,

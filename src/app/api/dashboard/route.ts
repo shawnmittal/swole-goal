@@ -2,19 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte } from "drizzle-orm";
 import { db } from "@/db";
 import {
-  alcoholLogs,
-  alcoholSettings,
   bodyMeasurements,
   foodLogItems,
   foodLogs,
-  savingsMilestones,
   workouts,
   type FoodLogItem,
 } from "@/db/schema";
 import { isGeminiConfigured } from "@/lib/ai";
 import { verifyRequestAuth } from "@/lib/auth";
 import {
-  computeSobriety,
   getActiveProgram,
   getGoalForDate,
   getTemplateExercises,
@@ -58,22 +54,6 @@ async function loadNutrition(localDate: string, targetCalories: number, targetPr
     remainingCalories: targetCalories - calories,
     remainingProteinG: round1(targetProteinG - proteinG),
     meals: logs.map((m) => ({ ...m, items: items.filter((i) => i.foodLogId === m.id) })),
-  };
-}
-
-async function loadSobriety(localDate: string) {
-  const [[settings], logs, milestones] = await Promise.all([
-    db.select().from(alcoholSettings).where(eq(alcoholSettings.id, 1)),
-    db.select().from(alcoholLogs).where(lte(alcoholLogs.localDate, localDate)),
-    db.select().from(savingsMilestones).orderBy(asc(savingsMilestones.targetCents)),
-  ]);
-  const totals = computeSobriety(settings, logs, localDate);
-  const todayLog = logs.find((l) => l.localDate === localDate);
-  return {
-    ...totals,
-    todayStatus: (todayLog?.status ?? null) as "alcohol_free" | "drank" | null,
-    nextMilestone: milestones.find((m) => m.targetCents > totals.netMoneySavedCents) ?? null,
-    baselineWeeklySpendCents: settings?.baselineWeeklySpendCents ?? 0,
   };
 }
 
@@ -166,9 +146,8 @@ async function buildDashboard(requestedDate: string | null) {
   const localDate = requestedDate ?? today;
   const goal = await getGoalForDate(localDate);
 
-  const [nutrition, sobriety, bodyComp, lifting] = await Promise.all([
+  const [nutrition, bodyComp, lifting] = await Promise.all([
     loadNutrition(localDate, goal?.targetCalories ?? 2200, goal?.targetProteinG ?? 180),
-    loadSobriety(localDate),
     loadBodyComp(localDate),
     loadLifting(localDate, today),
   ]);
@@ -185,7 +164,6 @@ async function buildDashboard(requestedDate: string | null) {
     goal,
     geminiConfigured: isGeminiConfigured(),
     nutrition,
-    sobriety,
     bodyComp,
     lifting,
   };

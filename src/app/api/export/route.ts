@@ -2,8 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { asc } from "drizzle-orm";
 import { db } from "@/db";
 import {
-  alcoholLogs,
-  alcoholSettings,
   bodyMeasurements,
   dailySummaries,
   exercises,
@@ -11,7 +9,6 @@ import {
   foodLogs,
   goalPeriods,
   savedMeals,
-  savingsMilestones,
   trainingPrograms,
   userSettings,
   workouts,
@@ -63,20 +60,20 @@ export async function GET(req: NextRequest) {
   }
 
   const settings = await db.select().from(userSettings);
+  const rawDailySummaries = await db
+    .select()
+    .from(dailySummaries)
+    .orderBy(asc(dailySummaries.localDate));
   const sections = {
-    dailySummaries: await db.select().from(dailySummaries).orderBy(asc(dailySummaries.localDate)),
+    dailySummaries: rawDailySummaries.map(
+      ({ alcoholFree: _af, netMoneySavedCents: _ms, emptyKcalAvoided: _ek, ...rest }) => rest
+    ),
     // The webhook credential is not user data and must not leave the server.
     userSettings: settings.map(({ webhookTokenHash: _h, webhookTokenPreview: _p, ...rest }) => rest),
     goalPeriods: await db.select().from(goalPeriods).orderBy(asc(goalPeriods.effectiveFrom)),
     foodLogs: await db.select().from(foodLogs).orderBy(asc(foodLogs.loggedAt)),
     foodLogItems: await db.select().from(foodLogItems),
     savedMeals: await db.select().from(savedMeals).orderBy(asc(savedMeals.createdAt)),
-    alcoholSettings: await db.select().from(alcoholSettings),
-    alcoholLogs: await db.select().from(alcoholLogs).orderBy(asc(alcoholLogs.localDate)),
-    savingsMilestones: await db
-      .select()
-      .from(savingsMilestones)
-      .orderBy(asc(savingsMilestones.targetCents)),
     bodyMeasurements: await db
       .select()
       .from(bodyMeasurements)

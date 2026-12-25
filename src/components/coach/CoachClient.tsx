@@ -18,7 +18,7 @@ import type { WeeklyCheckInResponse } from "@/app/api/coach/weekly-checkin/route
 import type { DashboardPayload } from "@/app/api/dashboard/route";
 import { useQuickCapture } from "@/components/layout/QuickCaptureContext";
 import { Button, Card, CardHeader, CardTitle } from "@/components/ui/primitives";
-import { cn, formatCurrency, formatWeight } from "@/lib/utils";
+import { cn, formatWeight } from "@/lib/utils";
 
 interface ChatMessage {
   id: string;
@@ -30,7 +30,7 @@ const PROMPT_CHIPS = [
   "What should I eat tonight to hit my protein?",
   "Review my last 2 weeks of progress",
   "How can I break a lifting plateau?",
-  "How much has cutting alcohol helped my fat loss?",
+  "Is my trend weight matching my goal?",
 ];
 
 async function errorMessage(res: Response, fallback: string): Promise<string> {
@@ -251,7 +251,7 @@ function ChatPane() {
           <div className="flex h-full flex-col items-center justify-center text-center">
             <h2 className="text-lg font-semibold">What are we working on?</h2>
             <p className="mt-1 max-w-sm text-sm text-zinc-400">
-              Answers use your logged meals, weigh-ins, lifts and dry days.
+              Answers use your logged meals, weigh-ins and workouts.
             </p>
             <div className="mt-5 grid w-full max-w-lg gap-2 sm:grid-cols-2">
               {PROMPT_CHIPS.map((prompt) => (
@@ -591,7 +591,7 @@ function ReviewList({ title, icon, items }: { title: string; icon: React.ReactNo
 }
 
 function ContextSummary({ data }: { data: DashboardPayload }) {
-  const { nutrition, sobriety, bodyComp, lifting, settings } = data;
+  const { nutrition, bodyComp, lifting, settings } = data;
   const rows = [
     ["Calories left today", `${nutrition.remainingCalories.toLocaleString()} kcal`],
     ["Protein left today", `${Math.max(0, Math.ceil(nutrition.remainingProteinG))} g`],
@@ -602,8 +602,6 @@ function ContextSummary({ data }: { data: DashboardPayload }) {
         ? `${lifting.completedThisWeek}/${lifting.activeProgram.daysPerWeek}`
         : String(lifting.completedThisWeek),
     ],
-    ["Dry streak", `${sobriety.currentStreakDays} ${sobriety.currentStreakDays === 1 ? "day" : "days"}`],
-    ["Money saved", formatCurrency(sobriety.netMoneySavedCents)],
   ];
   return (
     <Card>

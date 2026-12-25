@@ -6,6 +6,7 @@ import { foodLogItems, foodLogs, savedMeals } from "@/db/schema";
 import { verifyRequestAuth } from "@/lib/auth";
 import { recomputeDailySummary } from "@/lib/daily-summary";
 import {
+  getTodayLocalDate,
   insertFoodLog,
   LocalDateSchema,
   MealImagePathSchema,
@@ -15,7 +16,6 @@ import {
   sumMealItems,
   toTotalColumns,
 } from "@/lib/nutrition";
-import { getTodayLocalDate } from "@/lib/sobriety";
 import { generateId } from "@/lib/utils";
 
 export const runtime = "nodejs";

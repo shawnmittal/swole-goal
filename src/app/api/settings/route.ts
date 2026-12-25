@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { alcoholSettings, goalPeriods, userSettings } from "@/db/schema";
+import { goalPeriods, userSettings } from "@/db/schema";
 import { isGeminiConfigured } from "@/lib/ai";
 import { verifyRequestAuth } from "@/lib/auth";
 import { getGoalForDate, getUserSettings } from "@/lib/coach";
@@ -51,16 +51,6 @@ const UpdateSchema = z.object({
     })
     .partial()
     .optional(),
-  alcoholSettings: z
-    .object({
-      sobrietyStartDate: localDate,
-      baselineWeeklySpendCents: z.number().int().min(0).max(10_000_000),
-      baselineDrinksPerWeek: z.number().min(0).max(500),
-      avgCostPerDrinkCents: z.number().int().min(0).max(1_000_000),
-      avgKcalPerDrink: z.number().int().min(0).max(2000),
-    })
-    .partial()
-    .optional(),
   onboardingCompleted: z.boolean().optional(),
 });
 
@@ -69,16 +59,12 @@ export type SettingsUpdate = z.input<typeof UpdateSchema>;
 async function buildSettings(req: NextRequest) {
   const settings = await getUserSettings();
   const today = getLocalDateString(new Date(), settings?.timezone);
-  const [activeGoal, [alcohol]] = await Promise.all([
-    getGoalForDate(today),
-    db.select().from(alcoholSettings).where(eq(alcoholSettings.id, 1)),
-  ]);
+  const activeGoal = await getGoalForDate(today);
   // The token hash never leaves the server; the preview is enough to recognise a token.
   const { webhookTokenHash: _hash, ...safeSettings } = settings;
   return {
     userSettings: safeSettings,
     activeGoal,
-    alcoholSettings: alcohol ?? null,
     geminiConfigured: isGeminiConfigured(),
     tailscaleLoginHeader: req.headers.get("tailscale-user-login"),
   };
@@ -105,8 +91,7 @@ export async function PUT(req: NextRequest) {
       { status: 400 }
     );
   }
-  const { userSettings: profile, activeGoal, alcoholSettings: alcohol, onboardingCompleted } =
-    parsed.data;
+  const { userSettings: profile, activeGoal, onboardingCompleted } = parsed.data;
   const now = new Date().toISOString();
 
   if (profile || onboardingCompleted !== undefined) {
@@ -139,13 +124,6 @@ export async function PUT(req: NextRequest) {
         createdAt: now,
       });
     }
-  }
-
-  if (alcohol && Object.keys(alcohol).length > 0) {
-    await db
-      .insert(alcoholSettings)
-      .values({ id: 1, sobrietyStartDate: today, ...alcohol, updatedAt: now })
-      .onConflictDoUpdate({ target: alcoholSettings.id, set: { ...alcohol, updatedAt: now } });
   }
 
   await recomputeDailySummary(today);

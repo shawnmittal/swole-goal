@@ -10,11 +10,9 @@ import {
   Sparkles,
   Plus,
   Settings,
-  PiggyBank,
   ClipboardList,
   Camera,
   Scale,
-  WineOff,
   Command,
   Sun,
   Moon,
@@ -28,7 +26,6 @@ const DESKTOP_NAV = [
   { href: "/lift", label: "Lift", icon: Dumbbell },
   { href: "/plans", label: "AI Plans", icon: ClipboardList },
   { href: "/progress", label: "Progress & Scale", icon: TrendingUp },
-  { href: "/sobriety", label: "Sobriety Savings", icon: PiggyBank },
   { href: "/coach", label: "AI Coach", icon: Sparkles },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
@@ -176,16 +173,6 @@ function ShellInner({
                 <ClipboardList className="w-5 h-5" />
               </Link>
               <Link
-                href="/sobriety"
-                className={cn(
-                  "p-2 rounded-lg transition",
-                  isActive("/sobriety") ? "text-emerald-400 bg-zinc-800/80" : "text-zinc-400"
-                )}
-                aria-label="Sobriety Savings"
-              >
-                <PiggyBank className="w-5 h-5" />
-              </Link>
-              <Link
                 href="/settings"
                 className={cn(
                   "p-2 rounded-lg transition",
@@ -293,16 +280,17 @@ function ShellInner({
                 </div>
               </button>
 
-              <button
-                onClick={() => openCapture("drink")}
-                className="flex flex-col items-start gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-left hover:bg-amber-500/15 transition cursor-pointer"
+              <Link
+                href="/plans"
+                onClick={closeCapture}
+                className="flex flex-col items-start gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-left hover:bg-amber-500/15 transition"
               >
-                <WineOff className="w-6 h-6 text-amber-400" />
+                <ClipboardList className="w-6 h-6 text-amber-400" />
                 <div>
-                  <div className="text-sm font-semibold text-zinc-100">Sobriety Check-In</div>
-                  <div className="text-xs text-zinc-400">Mark dry or log drink</div>
+                  <div className="text-sm font-semibold text-zinc-100">AI Lifting Plans</div>
+                  <div className="text-xs text-zinc-400">Generate or tweak program</div>
                 </div>
-              </button>
+              </Link>
 
               <Link
                 href="/lift"

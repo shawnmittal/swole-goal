@@ -1,11 +1,10 @@
-const CACHE_NAME = "swole-goal-v8";
+const CACHE_NAME = "swole-goal-v9";
 const NAV_TIMEOUT_MS = 3000;
 const SHELL_ASSETS = [
   "/",
   "/lift",
   "/plans",
   "/progress",
-  "/sobriety",
   "/coach",
   "/settings",
   "/manifest.json",

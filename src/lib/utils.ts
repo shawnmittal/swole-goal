@@ -83,6 +83,15 @@ export function shiftLocalDate(localDate: string, deltaDays: number): string {
   return dt.toISOString().slice(0, 10);
 }
 
+export function isValidLocalDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  try {
+    return shiftLocalDate(value, 0) === value;
+  } catch {
+    return false;
+  }
+}
+
 export function daysBetweenLocalDates(startDate: string, endDate: string): number {
   const [y1, m1, d1] = startDate.split("-").map(Number);
   const [y2, m2, d2] = endDate.split("-").map(Number);

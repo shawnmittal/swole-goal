@@ -598,46 +598,6 @@ function StrengthCard({ data }: { data: ProgressResponse }) {
   );
 }
 
-function SobrietyCard({ data }: { data: ProgressResponse["sobrietyCorrelation"] }) {
-  const { alcoholFree, drinking } = data;
-  if (!alcoholFree.days || !drinking.days) return null;
-  const rows = [
-    { label: "Avg protein", key: "avgProteinG", unit: " g" },
-    { label: "Avg calories", key: "avgCalories", unit: " kcal" },
-    { label: "Workouts per week", key: "workoutsPerWeek", unit: "" },
-  ] as const;
-  const show = (value: number | null, unit: string) =>
-    value == null ? "—" : `${value.toLocaleString()}${unit}`;
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Alcohol-free vs. drinking days</CardTitle>
-      </CardHeader>
-      <table className="w-full text-sm">
-        <thead className="text-xs text-zinc-500">
-          <tr>
-            <th className="pb-2 text-left font-medium">Daily habits</th>
-            <th className="pb-2 text-right font-medium">Alcohol-free ({alcoholFree.days}d)</th>
-            <th className="pb-2 text-right font-medium">Drinking ({drinking.days}d)</th>
-          </tr>
-        </thead>
-        <tbody className="tabular-nums">
-          {rows.map((row) => (
-            <tr key={row.key} className="border-t border-zinc-800/70">
-              <td className="py-2 text-zinc-400">{row.label}</td>
-              <td className="py-2 text-right font-medium text-zinc-100">
-                {show(alcoholFree[row.key], row.unit)}
-              </td>
-              <td className="py-2 text-right text-zinc-300">{show(drinking[row.key], row.unit)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </Card>
-  );
-}
-
 function WeighInTable({
   measurements,
   unitSystem,
@@ -916,7 +876,6 @@ export function ProgressClient() {
             )}
           </Card>
           <StrengthCard data={data.progress} />
-          <SobrietyCard data={data.progress.sobrietyCorrelation} />
           <WeighInTable
             measurements={data.body.measurements}
             unitSystem={data.body.unitSystem}

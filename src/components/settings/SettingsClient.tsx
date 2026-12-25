@@ -8,7 +8,6 @@ import {
   Download,
   KeyRound,
   Loader2,
-  PiggyBank,
   Scale,
   Server,
   Target,
@@ -139,8 +138,7 @@ export function SettingsClient() {
           <div className="flex-1">
             <p className="text-sm font-semibold">Set up Swole Goal</p>
             <p className="mt-0.5 text-sm text-zinc-400">
-              Check your profile, targets and alcohol-free baseline, saving each section. Scale sync
-              can wait.
+              Check your profile and daily targets, saving each section. Scale sync can wait.
             </p>
           </div>
           <Button onClick={finishSetup} disabled={finishing}>
@@ -153,7 +151,6 @@ export function SettingsClient() {
       <AppearanceSection />
       <ProfileSection data={data} save={save} />
       <GoalSection data={data} save={save} />
-      <SobrietySection data={data} save={save} />
       <ScaleSection
         tokenPreview={data.userSettings.webhookTokenPreview}
         unitSystem={data.userSettings.unitSystem}
@@ -573,55 +570,6 @@ function GoalSection({ data, save }: { data: SettingsPayload; save: SaveSettings
             {gap > 0 ? "above" : "below"} your calorie goal.
           </p>
         )}
-      </SectionForm>
-    </Section>
-  );
-}
-
-function SobrietySection({ data, save }: { data: SettingsPayload; save: SaveSettings }) {
-  const alcohol = data.alcoholSettings;
-  const [startDate, setStartDate] = useState(alcohol?.sobrietyStartDate ?? "");
-  const [weeklySpend, setWeeklySpend] = useState(
-    trimNumber((alcohol?.baselineWeeklySpendCents ?? 7500) / 100, 2)
-  );
-  const [drinks, setDrinks] = useState(String(alcohol?.baselineDrinksPerWeek ?? 10));
-  const [cost, setCost] = useState(trimNumber((alcohol?.avgCostPerDrinkCents ?? 750) / 100, 2));
-  const [kcal, setKcal] = useState(String(alcohol?.avgKcalPerDrink ?? 150));
-
-  const onSave = async () => {
-    if (!startDate) throw new Error("Choose your alcohol-free start date.");
-    return save({
-      alcoholSettings: {
-        sobrietyStartDate: startDate,
-        baselineWeeklySpendCents: Math.round(parseField("weekly spend", weeklySpend) * 100),
-        baselineDrinksPerWeek: parseField("drinks per week", drinks),
-        avgCostPerDrinkCents: Math.round(parseField("cost per drink", cost) * 100),
-        avgKcalPerDrink: parseField("calories per drink", kcal, true),
-      },
-    });
-  };
-
-  return (
-    <Section
-      id="sobriety"
-      icon={<PiggyBank className="h-5 w-5" />}
-      title="Alcohol-free savings baseline"
-      description="Your habits before you stopped. Savings and avoided calories are measured against this."
-    >
-      <SectionForm onSave={onSave} saveLabel="Save baseline">
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-          <Field
-            className="col-span-2 sm:col-span-1"
-            label="Alcohol-free since"
-            type="date"
-            value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
-          />
-          <Field label="Usual weekly spend" suffix="$/wk" inputMode="decimal" value={weeklySpend} onChange={(e) => setWeeklySpend(e.target.value)} />
-          <Field label="Usual drinks" suffix="per wk" inputMode="decimal" value={drinks} onChange={(e) => setDrinks(e.target.value)} />
-          <Field label="Average cost per drink" suffix="$" inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value)} />
-          <Field label="Average calories per drink" suffix="kcal" inputMode="numeric" value={kcal} onChange={(e) => setKcal(e.target.value)} />
-        </div>
       </SectionForm>
     </Section>
   );

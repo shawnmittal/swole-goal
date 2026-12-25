@@ -341,28 +341,6 @@ function bootstrapSchema(sqlite: Database.Database) {
       .run(today, now);
   }
 
-  // Ensure singleton alcohol_settings exists
-  sqlite
-    .prepare(
-      `INSERT OR IGNORE INTO alcohol_settings (id, sobriety_start_date, baseline_weekly_spend_cents, baseline_drinks_per_week, avg_cost_per_drink_cents, avg_kcal_per_drink, currency, updated_at)
-       VALUES (1, ?, 7500, 10, 750, 150, 'USD', ?)`
-    )
-    .run(today, now);
-
-  // Seed default milestones if none exist
-  const milestoneCount = sqlite
-    .prepare(`SELECT COUNT(*) as c FROM savings_milestones`)
-    .get() as { c: number };
-  if (milestoneCount.c === 0) {
-    const insertMilestone = sqlite.prepare(
-      `INSERT INTO savings_milestones (id, title, target_cents, created_at) VALUES (?, ?, ?, ?)`
-    );
-    insertMilestone.run("ms-1", "Tub of Whey Protein + Creatine", 6500, now);
-    insertMilestone.run("ms-2", "New Lifting Shoes / Belt", 15000, now);
-    insertMilestone.run("ms-3", "Gym Gear Upgrade", 30000, now);
-    insertMilestone.run("ms-4", "Weekend Getaway Fund", 75000, now);
-  }
-
   // Seed built-in exercise library
   const insertExercise = sqlite.prepare(
     `INSERT OR IGNORE INTO exercises (id, name, primary_muscle, secondary_muscles_json, equipment, tracking_type, is_custom)

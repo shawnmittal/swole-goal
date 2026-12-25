@@ -1,19 +1,28 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { generateObject } from "ai";
+import { eq } from "drizzle-orm";
 import sharp from "sharp";
 import { z } from "zod";
 import { db, getUploadsDir } from "@/db";
-import { foodLogItems, foodLogs } from "@/db/schema";
+import { foodLogItems, foodLogs, userSettings } from "@/db/schema";
 import {
   FLASH_MODEL_ID,
   getFlashModel,
   MealAnalysisSchema,
   type MealAnalysisResult,
 } from "@/lib/ai";
-import { isValidLocalDate } from "@/lib/sobriety";
-import { generateId } from "@/lib/utils";
+import { generateId, getLocalDateString, isValidLocalDate } from "@/lib/utils";
 import { maybePruneAbandonedUploads } from "@/lib/uploads";
+
+/** Today's YYYY-MM-DD in the timezone chosen in Settings. */
+export async function getTodayLocalDate(): Promise<string> {
+  const [settings] = await db
+    .select({ timezone: userSettings.timezone })
+    .from(userSettings)
+    .where(eq(userSettings.id, 1));
+  return getLocalDateString(new Date(), settings?.timezone);
+}
 
 export const MealTypeSchema = z.enum(["breakfast", "lunch", "dinner", "snack", "drink"]);
 export const MealInputModeSchema = z.enum(["photo", "label_photo", "text", "voice", "saved_meal"]);

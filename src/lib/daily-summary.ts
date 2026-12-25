@@ -1,8 +1,6 @@
 import { desc, eq, lte } from "drizzle-orm";
 import { db } from "@/db";
 import {
-  alcoholLogs,
-  alcoholSettings,
   bodyMeasurements,
   dailySummaries,
   foodLogs,
@@ -14,25 +12,22 @@ import {
  * Recomputes and upserts the pre-aggregated daily_summaries row for a given YYYY-MM-DD date.
  */
 export async function recomputeDailySummary(localDate: string) {
-  const [meals, [alcSettings], [alcLog], dayWorkouts, dayMeasurements, activeGoals] =
-    await Promise.all([
-      db.select().from(foodLogs).where(eq(foodLogs.localDate, localDate)),
-      db.select().from(alcoholSettings).where(eq(alcoholSettings.id, 1)),
-      db.select().from(alcoholLogs).where(eq(alcoholLogs.localDate, localDate)),
-      db.select().from(workouts).where(eq(workouts.localDate, localDate)),
-      db
-        .select()
-        .from(bodyMeasurements)
-        .where(eq(bodyMeasurements.localDate, localDate))
-        .orderBy(desc(bodyMeasurements.measuredAt))
-        .limit(1),
-      db
-        .select()
-        .from(goalPeriods)
-        .where(lte(goalPeriods.effectiveFrom, localDate))
-        .orderBy(desc(goalPeriods.effectiveFrom), desc(goalPeriods.createdAt))
-        .limit(1),
-    ]);
+  const [meals, dayWorkouts, dayMeasurements, activeGoals] = await Promise.all([
+    db.select().from(foodLogs).where(eq(foodLogs.localDate, localDate)),
+    db.select().from(workouts).where(eq(workouts.localDate, localDate)),
+    db
+      .select()
+      .from(bodyMeasurements)
+      .where(eq(bodyMeasurements.localDate, localDate))
+      .orderBy(desc(bodyMeasurements.measuredAt))
+      .limit(1),
+    db
+      .select()
+      .from(goalPeriods)
+      .where(lte(goalPeriods.effectiveFrom, localDate))
+      .orderBy(desc(goalPeriods.effectiveFrom), desc(goalPeriods.createdAt))
+      .limit(1),
+  ]);
 
   let goal = activeGoals[0];
   if (!goal) {
@@ -55,22 +50,6 @@ export async function recomputeDailySummary(localDate: string) {
   const hitCalorieGoal = calories > 0 && Math.abs(calories - targetCals) <= Math.max(150, targetCals * 0.1);
   const hitProteinGoal = proteinG >= targetProtein * 0.9;
 
-  const alcoholFree = !alcLog || alcLog.status === "alcohol_free";
-  const dailyBaselineSpend = alcSettings
-    ? Math.round(alcSettings.baselineWeeklySpendCents / 7)
-    : 0;
-  const dailyBaselineKcal = alcSettings
-    ? Math.round((alcSettings.baselineDrinksPerWeek * alcSettings.avgKcalPerDrink) / 7)
-    : 0;
-  const isAfterStart = !alcSettings || localDate >= alcSettings.sobrietyStartDate;
-  // Keep signed daily net savings so summing across days matches cumulative sobriety savings.
-  const netMoneySavedCents = isAfterStart
-    ? dailyBaselineSpend - (alcLog?.spendCents ?? 0)
-    : 0;
-  const emptyKcalAvoided = isAfterStart
-    ? dailyBaselineKcal - (alcLog?.calories ?? 0)
-    : 0;
-
   const completedWorkouts = dayWorkouts.filter((w) => Boolean(w.endedAt));
   const workoutCompleted = completedWorkouts.length > 0;
   const workoutVolumeKg = Math.round(
@@ -91,9 +70,9 @@ export async function recomputeDailySummary(localDate: string) {
       fiberG,
       hitCalorieGoal,
       hitProteinGoal,
-      alcoholFree,
-      netMoneySavedCents,
-      emptyKcalAvoided,
+      alcoholFree: true,
+      netMoneySavedCents: 0,
+      emptyKcalAvoided: 0,
       workoutCompleted,
       workoutVolumeKg,
       weightKg: latestMeasurement?.weightKg ?? null,
@@ -110,9 +89,6 @@ export async function recomputeDailySummary(localDate: string) {
         fiberG,
         hitCalorieGoal,
         hitProteinGoal,
-        alcoholFree,
-        netMoneySavedCents,
-        emptyKcalAvoided,
         workoutCompleted,
         workoutVolumeKg,
         weightKg: latestMeasurement?.weightKg ?? null,

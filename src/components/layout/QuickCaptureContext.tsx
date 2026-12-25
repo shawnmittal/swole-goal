@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useState, useCallback, useEffect } from "react";
 
-export type QuickCaptureMode = "menu" | "meal" | "scale" | "drink" | null;
+export type QuickCaptureMode = "menu" | "meal" | "scale" | null;
 
 interface QuickCaptureContextValue {
   mode: QuickCaptureMode;

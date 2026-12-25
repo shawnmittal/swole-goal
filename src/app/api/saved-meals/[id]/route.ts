@@ -6,12 +6,12 @@ import { foodLogItems, foodLogs, savedMeals } from "@/db/schema";
 import { verifyRequestAuth } from "@/lib/auth";
 import { recomputeDailySummary } from "@/lib/daily-summary";
 import {
+  getTodayLocalDate,
   insertFoodLog,
   LocalDateSchema,
   MealItemInputSchema,
   MealTypeSchema,
 } from "@/lib/nutrition";
-import { getTodayLocalDate } from "@/lib/sobriety";
 
 export const runtime = "nodejs";
 

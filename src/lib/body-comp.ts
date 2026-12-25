@@ -766,15 +766,6 @@ export interface MeasurementsResponse {
   unitSystem: UnitSystem;
 }
 
-export interface SobrietyBucket {
-  days: number;
-  foodLoggedDays: number;
-  avgProteinG: number | null;
-  avgCalories: number | null;
-  workoutDays: number;
-  workoutsPerWeek: number | null;
-}
-
 export interface ProgressResponse {
   range: number;
   unitSystem: UnitSystem;
@@ -792,7 +783,6 @@ export interface ProgressResponse {
     targetCalories: number;
     proteinG: number | null;
     targetProteinG: number;
-    alcoholFree: boolean;
   }[];
   topLiftsSeries: {
     exerciseId: string;
@@ -801,6 +791,5 @@ export interface ProgressResponse {
     points: { date: string; e1rm: number }[];
   }[];
   weeklyMuscleVolume: { muscle: string; sets: number }[];
-  sobrietyCorrelation: { alcoholFree: SobrietyBucket; drinking: SobrietyBucket };
   adaptiveTdee: AdaptiveTdeeResult;
 }

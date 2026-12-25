@@ -4,20 +4,16 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Camera,
-  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Dumbbell,
-  Flame,
-  PiggyBank,
   Play,
   Scale,
   Sparkles,
   Trash2,
   Trophy,
   Utensils,
-  Wine,
   X,
 } from "lucide-react";
 import type { DashboardPayload } from "@/app/api/dashboard/route";
@@ -33,7 +29,6 @@ import {
 import {
   cn,
   displayWeightNumber,
-  formatCurrency,
   formatShortDate,
   formatWeight,
   shiftLocalDate,
@@ -185,13 +180,6 @@ export function TodayClient() {
           />
         </div>
         <div className="space-y-4 sm:space-y-5 lg:col-span-5">
-          <SobrietyCard
-            key={data.localDate}
-            data={data}
-            isToday={isToday}
-            onChanged={notifyDataChanged}
-            onLogDrink={() => openCapture("drink", data.localDate)}
-          />
           <LiftingCard data={data} />
           <ScaleCard data={data} onSync={() => openCapture("scale")} />
         </div>
@@ -267,7 +255,7 @@ function SetupCallout({
         <p className="mt-0.5 text-sm text-zinc-400">
           {onboarded
             ? "Meal photos, lifting plans and the coach need a Gemini API key."
-            : `Set your macro targets, alcohol-free baseline and GE scale sync${geminiConfigured ? "." : ", then add a Gemini API key."}`}
+            : `Set your macro targets, profile and GE scale sync${geminiConfigured ? "." : ", then add a Gemini API key."}`}
         </p>
       </div>
       <Link href="/settings" className={LINK_PRIMARY}>
@@ -387,114 +375,6 @@ function MacroCard({
           </Button>
         </div>
       </div>
-    </Card>
-  );
-}
-
-function SobrietyCard({
-  data,
-  isToday,
-  onChanged,
-  onLogDrink,
-}: {
-  data: DashboardPayload;
-  isToday: boolean;
-  onChanged: () => void;
-  onLogDrink: () => void;
-}) {
-  const s = data.sobriety;
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const next = s.nextMilestone;
-  const centsPerDay = s.baselineWeeklySpendCents / 7;
-  const daysToNext =
-    next && centsPerDay > 0
-      ? Math.ceil((next.targetCents - s.netMoneySavedCents) / centsPerDay)
-      : null;
-
-  const markDry = async () => {
-    setSaving(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/sobriety/day/${data.localDate}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: "alcohol_free" }),
-      });
-      if (!res.ok) throw new Error(await errorMessage(res, "Couldn't save your check-in."));
-      onChanged();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't save your check-in.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Card className="border-emerald-500/25 bg-gradient-to-br from-emerald-500/15 via-zinc-900/70 to-zinc-900/70">
-      <CardHeader>
-        <CardTitle>
-          <Link href="/sobriety" className="flex items-center gap-2 hover:text-emerald-300">
-            <PiggyBank className="h-4 w-4 text-emerald-400" />
-            Alcohol-free savings
-          </Link>
-        </CardTitle>
-        <Badge variant={s.currentStreakDays > 0 ? "emerald" : "default"}>
-          <Flame className="h-3 w-3" />
-          {s.currentStreakDays} dry {s.currentStreakDays === 1 ? "day" : "days"}
-        </Badge>
-      </CardHeader>
-      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1">
-        <div>
-          <span className="text-3xl font-bold tabular-nums tracking-tight text-emerald-300">
-            {formatCurrency(s.netMoneySavedCents)}
-          </span>
-          <span className="ml-1.5 text-sm text-zinc-400">saved</span>
-        </div>
-        <div className="text-sm text-zinc-400">
-          <span className="font-semibold tabular-nums text-zinc-200">
-            {s.emptyKcalAvoided.toLocaleString()}
-          </span>{" "}
-          empty kcal avoided
-        </div>
-      </div>
-
-      {next && (
-        <div className="mt-4">
-          <div className="mb-1.5 flex justify-between gap-3 text-xs">
-            <span className="truncate text-zinc-300">Next: {next.title}</span>
-            <span className="shrink-0 tabular-nums text-zinc-400">
-              {formatCurrency(next.targetCents)}
-              {daysToNext != null && ` in ~${daysToNext}d`}
-            </span>
-          </div>
-          <ProgressBar value={s.netMoneySavedCents} max={next.targetCents} />
-        </div>
-      )}
-
-      <div className="mt-4 grid grid-cols-2 gap-2.5">
-        {s.todayStatus === "drank" ? (
-          // Marking dry would erase the logged drinks, so that change goes through the log form.
-          <div className="flex h-10 items-center justify-center rounded-xl bg-zinc-800/70 text-sm text-zinc-300">
-            Drink logged
-          </div>
-        ) : s.todayStatus === "alcohol_free" ? (
-          <div className="flex h-10 items-center justify-center gap-2 rounded-xl bg-emerald-500/15 text-sm font-semibold text-emerald-300">
-            <Check className="h-4 w-4" />
-            {isToday ? "Dry today" : "Dry day"}
-          </div>
-        ) : (
-          <Button className="whitespace-nowrap px-2" onClick={markDry} disabled={saving}>
-            <Check className="h-4 w-4" />
-            {saving ? "Saving…" : isToday ? "Mark Dry Today" : "Mark Dry"}
-          </Button>
-        )}
-        <Button variant="outline" onClick={onLogDrink}>
-          <Wine className="h-4 w-4" />
-          {s.todayStatus === "drank" ? "Edit log" : "Log Drink"}
-        </Button>
-      </div>
-      {error && <p role="alert" className="mt-2 text-xs text-rose-400">{error}</p>}
     </Card>
   );
 }

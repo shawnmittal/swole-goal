@@ -8,7 +8,6 @@ import {
   goalPeriods,
   workouts,
   workoutSets,
-  type DailySummary,
 } from "@/db/schema";
 import { verifyRequestAuth } from "@/lib/auth";
 import {
@@ -17,7 +16,6 @@ import {
   goalForDate,
   resolveLeanMassKg,
   type ProgressResponse,
-  type SobrietyBucket,
 } from "@/lib/body-comp";
 import {
   calculateE1RM,
@@ -42,25 +40,6 @@ function isCompound(name: string, secondaryMusclesJson: string): boolean {
   } catch {
     return false;
   }
-}
-
-function summarizeDays(
-  days: Array<{ calories: number; proteinG: number; workoutCompleted: boolean }>
-): SobrietyBucket {
-  const withFood = days.filter((d) => d.calories > 0);
-  const workoutDays = days.filter((d) => d.workoutCompleted).length;
-  const avg = (pick: (d: { calories: number; proteinG: number }) => number) =>
-    withFood.length
-      ? Math.round(withFood.reduce((sum, d) => sum + pick(d), 0) / withFood.length)
-      : null;
-  return {
-    days: days.length,
-    foodLoggedDays: withFood.length,
-    avgProteinG: avg((d) => d.proteinG),
-    avgCalories: avg((d) => d.calories),
-    workoutDays,
-    workoutsPerWeek: days.length ? Math.round((workoutDays / days.length) * 70) / 10 : null,
-  };
 }
 
 export async function GET(req: NextRequest) {
@@ -136,7 +115,6 @@ export async function GET(req: NextRequest) {
         targetCalories: goal?.targetCalories ?? 2200,
         proteinG: logged ? Math.round(summary.proteinG) : null,
         targetProteinG: goal?.targetProteinG ?? 180,
-        alcoholFree: summary?.alcoholFree ?? true,
       });
     }
   }
@@ -154,25 +132,6 @@ export async function GET(req: NextRequest) {
     lift.setCount += 1;
     lift.best.set(set.date, Math.max(lift.best.get(set.date) ?? 0, e1rmKg));
     lifts.set(set.exerciseId, lift);
-  }
-
-  // Build full calendar-day array across the requested range so days with no logs count as
-  // alcohol-free rest days instead of inflating workouts/week.
-  const alcoholFreeCalendar: Array<{ calories: number; proteinG: number; workoutCompleted: boolean }> = [];
-  const drinkingCalendar: Array<{ calories: number; proteinG: number; workoutCompleted: boolean }> = [];
-  for (let i = 0; i < range; i++) {
-    const d = shiftLocalDate(since, i);
-    const row = summaryByDate.get(d);
-    const entry = {
-      calories: row?.calories ?? 0,
-      proteinG: row?.proteinG ?? 0,
-      workoutCompleted: row?.workoutCompleted ?? false,
-    };
-    if (row && !row.alcoholFree) {
-      drinkingCalendar.push(entry);
-    } else {
-      alcoholFreeCalendar.push(entry);
-    }
   }
 
   const response: ProgressResponse = {
@@ -195,10 +154,6 @@ export async function GET(req: NextRequest) {
     weeklyMuscleVolume: [...muscleSets.entries()]
       .map(([muscle, count]) => ({ muscle, sets: count }))
       .sort((a, b) => b.sets - a.sets || a.muscle.localeCompare(b.muscle)),
-    sobrietyCorrelation: {
-      alcoholFree: summarizeDays(alcoholFreeCalendar),
-      drinking: summarizeDays(drinkingCalendar),
-    },
     adaptiveTdee,
   };
   return NextResponse.json(response);
