@@ -11,6 +11,7 @@ import {
   Droplets,
   Dumbbell,
   Flame,
+  Pencil,
   Pill,
   Play,
   Plus,
@@ -25,6 +26,7 @@ import {
 } from "lucide-react";
 import type { DashboardPayload } from "@/app/api/dashboard/route";
 import { useQuickCapture } from "@/components/layout/QuickCaptureContext";
+import { MealEditModal } from "@/components/meals/MealEditModal";
 import { SupplementStackModal } from "@/components/supplements/SupplementStackModal";
 import { SUPPLEMENT_PRESETS, TIMING_LABELS } from "@/lib/supplements-shared";
 import {
@@ -948,7 +950,7 @@ function Feed({
         </Card>
       )}
       {meals.map((meal) => (
-        <MealCard key={meal.id} meal={meal} onDeleted={onChanged} />
+        <MealCard key={meal.id} meal={meal} onChanged={onChanged} />
       ))}
       {todayWorkouts.map((workout) => (
         <Card key={workout.id} className="p-3.5 sm:p-4">
@@ -993,8 +995,9 @@ function Feed({
 
 type Meal = DashboardPayload["nutrition"]["meals"][number];
 
-function MealCard({ meal, onDeleted }: { meal: Meal; onDeleted: () => void }) {
+function MealCard({ meal, onChanged }: { meal: Meal; onChanged: () => void }) {
   const [expanded, setExpanded] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1013,7 +1016,7 @@ function MealCard({ meal, onDeleted }: { meal: Meal; onDeleted: () => void }) {
     try {
       const res = await fetch(`/api/meals/${meal.id}`, { method: "DELETE" });
       if (!res.ok) throw new Error(await errorMessage(res, "Couldn't delete this meal."));
-      onDeleted();
+      onChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't delete this meal.");
       setDeleting(false);
@@ -1022,78 +1025,99 @@ function MealCard({ meal, onDeleted }: { meal: Meal; onDeleted: () => void }) {
   };
 
   return (
-    <Card className={cn("p-3.5 sm:p-4", deleting && "opacity-50")}>
-      <div className="flex items-start gap-3">
-        {meal.imagePath ? (
-          <img
-            src={`/api/media/${meal.imagePath}`}
-            alt=""
-            loading="lazy"
-            className="h-14 w-14 shrink-0 rounded-xl bg-zinc-800 object-cover"
-          />
-        ) : (
-          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-zinc-800">
-            <Utensils className="h-5 w-5 text-zinc-400" />
+    <>
+      <Card className={cn("p-3.5 sm:p-4", deleting && "opacity-50")}>
+        <div className="flex items-start gap-3">
+          {meal.imagePath ? (
+            <img
+              src={`/api/media/${meal.imagePath}`}
+              alt=""
+              loading="lazy"
+              className="h-14 w-14 shrink-0 rounded-xl bg-zinc-800 object-cover"
+            />
+          ) : (
+            <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-zinc-800">
+              <Utensils className="h-5 w-5 text-zinc-400" />
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="text-sm font-semibold">{meal.title}</span>
+              <Badge className="capitalize">{meal.mealType}</Badge>
+            </div>
+            <p className="mt-1 text-sm tabular-nums text-zinc-400">
+              <span className="font-semibold text-zinc-200">{meal.totalCalories} kcal</span>
+              <span className="ml-2.5 font-semibold text-emerald-400">
+                {Math.round(meal.totalProteinG)}g P
+              </span>
+              <span className="ml-2.5">{Math.round(meal.totalCarbsG)}g C</span>
+              <span className="ml-2.5">{Math.round(meal.totalFatG)}g F</span>
+            </p>
+            {meal.items.length > 0 && (
+              <button
+                onClick={() => setExpanded((v) => !v)}
+                aria-expanded={expanded}
+                className="mt-1.5 inline-flex cursor-pointer items-center gap-1 py-1 text-xs font-medium text-zinc-400 hover:text-zinc-100"
+              >
+                {meal.items.length} {meal.items.length === 1 ? "item" : "items"}
+                <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", expanded && "rotate-180")} />
+              </button>
+            )}
           </div>
-        )}
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="text-sm font-semibold">{meal.title}</span>
-            <Badge className="capitalize">{meal.mealType}</Badge>
-          </div>
-          <p className="mt-1 text-sm tabular-nums text-zinc-400">
-            <span className="font-semibold text-zinc-200">{meal.totalCalories} kcal</span>
-            <span className="ml-2.5 font-semibold text-emerald-400">
-              {Math.round(meal.totalProteinG)}g P
-            </span>
-            <span className="ml-2.5">{Math.round(meal.totalCarbsG)}g C</span>
-            <span className="ml-2.5">{Math.round(meal.totalFatG)}g F</span>
-          </p>
-          {meal.items.length > 0 && (
+          <div className="flex shrink-0 items-center gap-1">
+            {!confirming && (
+              <button
+                type="button"
+                onClick={() => setEditing(true)}
+                disabled={deleting}
+                aria-label={`Edit ${meal.title}`}
+                className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-zinc-500 transition hover:bg-zinc-800 hover:text-zinc-100"
+              >
+                <Pencil className="h-4 w-4" />
+              </button>
+            )}
             <button
-              onClick={() => setExpanded((v) => !v)}
-              aria-expanded={expanded}
-              className="mt-1.5 inline-flex cursor-pointer items-center gap-1 py-1 text-xs font-medium text-zinc-400 hover:text-zinc-100"
+              onClick={onDelete}
+              disabled={deleting}
+              aria-label={confirming ? `Confirm deleting ${meal.title}` : `Delete ${meal.title}`}
+              className={cn(
+                "flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition",
+                confirming
+                  ? "bg-rose-500/20 text-rose-300"
+                  : "text-zinc-500 hover:bg-zinc-800 hover:text-rose-400"
+              )}
             >
-              {meal.items.length} {meal.items.length === 1 ? "item" : "items"}
-              <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", expanded && "rotate-180")} />
+              <Trash2 className="h-4 w-4" />
+              {confirming && "Delete?"}
             </button>
-          )}
+          </div>
         </div>
-        <button
-          onClick={onDelete}
-          disabled={deleting}
-          aria-label={confirming ? `Confirm deleting ${meal.title}` : `Delete ${meal.title}`}
-          className={cn(
-            "flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition",
-            confirming
-              ? "bg-rose-500/20 text-rose-300"
-              : "text-zinc-500 hover:bg-zinc-800 hover:text-rose-400"
-          )}
-        >
-          <Trash2 className="h-4 w-4" />
-          {confirming && "Delete?"}
-        </button>
-      </div>
-      {expanded && (
-        <ul className="mt-3 space-y-2.5 border-t border-zinc-800 pt-3">
-          {meal.items.map((item) => (
-            <li key={item.id} className="flex justify-between gap-3 text-sm">
-              <div className="min-w-0">
-                <div className="text-zinc-200">{item.name}</div>
-                <div className="text-xs text-zinc-500">{item.portionDescription}</div>
-              </div>
-              <div className="shrink-0 text-right tabular-nums">
-                <div className="text-zinc-300">{item.calories} kcal</div>
-                <div className="text-xs text-zinc-500">
-                  {Math.round(item.proteinG)}P / {Math.round(item.carbsG)}C / {Math.round(item.fatG)}F
+        {expanded && (
+          <ul className="mt-3 space-y-2.5 border-t border-zinc-800 pt-3">
+            {meal.items.map((item) => (
+              <li key={item.id} className="flex justify-between gap-3 text-sm">
+                <div className="min-w-0">
+                  <div className="text-zinc-200">{item.name}</div>
+                  <div className="text-xs text-zinc-500">{item.portionDescription}</div>
                 </div>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-      {error && <p role="alert" className="mt-2 text-xs text-rose-400">{error}</p>}
-    </Card>
+                <div className="shrink-0 text-right tabular-nums">
+                  <div className="text-zinc-300">{item.calories} kcal</div>
+                  <div className="text-xs text-zinc-500">
+                    {Math.round(item.proteinG)}P / {Math.round(item.carbsG)}C / {Math.round(item.fatG)}F
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        {error && <p role="alert" className="mt-2 text-xs text-rose-400">{error}</p>}
+      </Card>
+      <MealEditModal
+        meal={meal}
+        open={editing}
+        onClose={() => setEditing(false)}
+        onSaved={onChanged}
+      />
+    </>
   );
 }
