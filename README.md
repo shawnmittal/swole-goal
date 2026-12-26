@@ -81,7 +81,7 @@ The server listens on `http://127.0.0.1:3000` and automatically initializes `./d
 ---
 
 ## Backups & Data Export
-- **Automated Nightly Off-Node Backups (k3s):** [k8s/backup-cronjob.yaml](k8s/backup-cronjob.yaml) runs `/app/scripts/backup-db.sh` nightly at `02:30`, creating a WAL-safe `sqlite3 .backup` snapshot (verified with `PRAGMA integrity_check`) and rsyncing both the database and `/app/data/uploads/` off-node to `ainuc` (`/mnt/backup/incoming/swole-goal/`).
+- **Automated Nightly Off-Node Backups (k3s):** [k8s/backup-cronjob.yaml](k8s/backup-cronjob.yaml) runs `/app/scripts/backup-db.sh` nightly at `02:30`, creating a WAL-safe `sqlite3 .backup` snapshot (verified with `PRAGMA integrity_check`) and rsyncing both the database and `/app/data/uploads/` to a configured off-node rsync target.
 - **In-app Export:** Download portable JSON/CSV exports anytime from **Progress** or **Settings**.
 
 ---

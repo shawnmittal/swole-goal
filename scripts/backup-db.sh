@@ -30,7 +30,7 @@ echo "[backup] Verified WAL-safe snapshot: $SNAPSHOT ($(stat -c %s "$SNAPSHOT") 
 # Retain 30 most recent local snapshots
 ls -1t "$BACKUP_DIR"/swole-goal-2*.db 2>/dev/null | tail -n +31 | xargs -r rm --
 
-# Push off-node to ainuc rsync receiver when configured
+# Push off-node to an rsync backup receiver when configured
 if [ -n "${BACKUP_RSYNC_TARGET:-}" ]; then
   STAGE_DIR="$(mktemp -d)"
   trap 'rm -rf "$STAGE_DIR"' EXIT
