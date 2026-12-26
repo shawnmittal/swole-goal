@@ -32,6 +32,7 @@ export const goalPeriods = sqliteTable("goal_periods", {
   targetCarbsG: integer("target_carbs_g").notNull().default(210),
   targetFatG: integer("target_fat_g").notNull().default(70),
   targetFiberG: integer("target_fiber_g").notNull().default(30),
+  targetWaterMl: integer("target_water_ml").notNull().default(2957), // ~100 fl oz / 3.0 L
   targetWeeklyWeightDeltaKg: real("target_weekly_weight_delta_kg").default(-0.35),
   estimatedTdeeKcal: integer("estimated_tdee_kcal").default(2600),
   notes: text("notes"),
@@ -296,6 +297,8 @@ export const dailySummaries = sqliteTable("daily_summaries", {
   fiberG: real("fiber_g").notNull().default(0),
   hitCalorieGoal: integer("hit_calorie_goal", { mode: "boolean" }).notNull().default(false),
   hitProteinGoal: integer("hit_protein_goal", { mode: "boolean" }).notNull().default(false),
+  waterMl: integer("water_ml").notNull().default(0),
+  hitWaterGoal: integer("hit_water_goal", { mode: "boolean" }).notNull().default(false),
   alcoholFree: integer("alcohol_free", { mode: "boolean" }).notNull().default(true),
   netMoneySavedCents: integer("net_money_saved_cents").notNull().default(0),
   emptyKcalAvoided: integer("empty_kcal_avoided").notNull().default(0),
@@ -305,6 +308,19 @@ export const dailySummaries = sqliteTable("daily_summaries", {
   trendWeightKg: real("trend_weight_kg"),
   updatedAt: text("updated_at").notNull(),
 });
+
+export const waterLogs = sqliteTable(
+  "water_logs",
+  {
+    id: text("id").primaryKey(),
+    localDate: text("local_date").notNull(), // YYYY-MM-DD
+    loggedAt: text("logged_at").notNull(),
+    amountMl: integer("amount_ml").notNull(),
+    drinkType: text("drink_type").notNull().default("water"), // 'water' | 'electrolytes' | 'coffee' | 'tea' | 'other'
+    note: text("note"),
+  },
+  (table) => [index("idx_water_logs_local_date").on(table.localDate)]
+);
 
 export const aiCoachMessages = sqliteTable(
   "ai_coach_messages",
@@ -335,5 +351,6 @@ export type WorkoutTemplateExercise = typeof workoutTemplateExercises.$inferSele
 export type Workout = typeof workouts.$inferSelect;
 export type WorkoutSet = typeof workoutSets.$inferSelect;
 export type BodyMeasurement = typeof bodyMeasurements.$inferSelect;
+export type WaterLog = typeof waterLogs.$inferSelect;
 export type DailySummary = typeof dailySummaries.$inferSelect;
 export type AiCoachMessage = typeof aiCoachMessages.$inferSelect;

@@ -18,7 +18,7 @@ import type { WeeklyCheckInResponse } from "@/app/api/coach/weekly-checkin/route
 import type { DashboardPayload } from "@/app/api/dashboard/route";
 import { useQuickCapture } from "@/components/layout/QuickCaptureContext";
 import { Button, Card, CardHeader, CardTitle } from "@/components/ui/primitives";
-import { cn, formatWeight } from "@/lib/utils";
+import { cn, formatWater, formatWeight } from "@/lib/utils";
 
 interface ChatMessage {
   id: string;
@@ -591,10 +591,14 @@ function ReviewList({ title, icon, items }: { title: string; icon: React.ReactNo
 }
 
 function ContextSummary({ data }: { data: DashboardPayload }) {
-  const { nutrition, bodyComp, lifting, settings } = data;
+  const { nutrition, hydration, bodyComp, lifting, settings } = data;
   const rows = [
     ["Calories left today", `${nutrition.remainingCalories.toLocaleString()} kcal`],
     ["Protein left today", `${Math.max(0, Math.ceil(nutrition.remainingProteinG))} g`],
+    [
+      "Water today",
+      `${formatWater(hydration.totalMl, settings.unitSystem)} / ${formatWater(hydration.targetMl, settings.unitSystem)}`,
+    ],
     ["Trend weight", formatWeight(bodyComp.trendWeightKg, settings.unitSystem)],
     [
       "Workouts this week",

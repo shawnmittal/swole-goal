@@ -46,6 +46,7 @@ const UpdateSchema = z.object({
       targetCarbsG: z.number().int().min(0).max(1200),
       targetFatG: z.number().int().min(0).max(400),
       targetFiberG: z.number().int().min(0).max(150),
+      targetWaterMl: z.number().int().min(500).max(12000),
       targetWeeklyWeightDeltaKg: z.number().min(-1.5).max(1.5).nullable(),
       estimatedTdeeKcal: z.number().int().min(800).max(10000).nullable(),
     })

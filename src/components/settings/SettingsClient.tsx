@@ -20,7 +20,7 @@ import { useTheme, type ThemePreference } from "@/components/layout/ThemeContext
 import type { SettingsPayload, SettingsUpdate } from "@/app/api/settings/route";
 import { useQuickCapture } from "@/components/layout/QuickCaptureContext";
 import { Badge, Button, Card, Input, Select } from "@/components/ui/primitives";
-import { cn, LB_PER_KG } from "@/lib/utils";
+import { cn, LB_PER_KG, mlToOz, ozToMl } from "@/lib/utils";
 
 const TAILSCALE_COMMAND = "tailscale serve --bg --https=8448 http://10.43.30.43:3000";
 const CM_PER_INCH = 2.54;
@@ -481,18 +481,24 @@ function GoalSection({ data, save }: { data: SettingsPayload; save: SaveSettings
   const [carbs, setCarbs] = useState(String(goal?.targetCarbsG ?? 210));
   const [fat, setFat] = useState(String(goal?.targetFatG ?? 70));
   const [fiber, setFiber] = useState(String(goal?.targetFiberG ?? 30));
+  const [water, setWater] = useState(
+    String(metric ? (goal?.targetWaterMl ?? 2957) : mlToOz(goal?.targetWaterMl ?? 2957))
+  );
   const [rate, setRate] = useState(
     goal?.targetWeeklyWeightDeltaKg != null
       ? trimNumber(goal.targetWeeklyWeightDeltaKg * perKg, 2)
       : ""
   );
 
-  // Keep the typed rate meaning the same thing when the profile's units change.
+  // Keep the typed rate and water target meaning the same thing when the profile's units change.
   const [rateUnitFactor, setRateUnitFactor] = useState(perKg);
   if (rateUnitFactor !== perKg) {
     setRateUnitFactor(perKg);
     if (rate.trim() !== "" && Number.isFinite(Number(rate))) {
       setRate(trimNumber((Number(rate) / rateUnitFactor) * perKg, 2));
+    }
+    if (water.trim() !== "" && Number.isFinite(Number(water))) {
+      setWater(String(metric ? ozToMl(Number(water)) : mlToOz(Number(water))));
     }
   }
 
@@ -502,6 +508,8 @@ function GoalSection({ data, save }: { data: SettingsPayload; save: SaveSettings
 
   const onSave = async () => {
     const weekly = optionalField("weekly rate", rate);
+    const parsedWater = parseField("daily water", water);
+    const targetWaterMl = metric ? Math.round(parsedWater) : ozToMl(parsedWater);
     return save({
       activeGoal: {
         goalType: mode,
@@ -510,6 +518,7 @@ function GoalSection({ data, save }: { data: SettingsPayload; save: SaveSettings
         targetCarbsG: parseField("carbs", carbs, true),
         targetFatG: parseField("fat", fat, true),
         targetFiberG: parseField("fiber", fiber, true),
+        targetWaterMl,
         targetWeeklyWeightDeltaKg: weekly == null ? null : Number((weekly / perKg).toFixed(4)),
       },
     });
@@ -555,6 +564,13 @@ function GoalSection({ data, save }: { data: SettingsPayload; save: SaveSettings
           <Field label="Carbs" suffix="g" inputMode="numeric" value={carbs} onChange={(e) => setCarbs(e.target.value)} />
           <Field label="Fat" suffix="g" inputMode="numeric" value={fat} onChange={(e) => setFat(e.target.value)} />
           <Field label="Fiber" suffix="g" inputMode="numeric" value={fiber} onChange={(e) => setFiber(e.target.value)} />
+          <Field
+            label="Daily water"
+            suffix={metric ? "ml" : "oz"}
+            inputMode="numeric"
+            value={water}
+            onChange={(e) => setWater(e.target.value)}
+          />
           {/* iOS decimal keypads have no minus key, so this one keeps the full keyboard. */}
           <Field
             label="Weekly weight change"

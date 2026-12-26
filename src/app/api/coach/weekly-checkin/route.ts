@@ -20,6 +20,7 @@ import {
   type WeeklyCheckIn,
 } from "@/lib/coach";
 import { recomputeDailySummary } from "@/lib/daily-summary";
+import { DEFAULT_TARGET_WATER_ML } from "@/lib/hydration";
 import { respondWithKeepalive } from "@/lib/ndjson-keepalive";
 import {
   daysBetweenLocalDates,
@@ -245,6 +246,7 @@ export async function PUT(req: NextRequest) {
       targetCarbsG: carbs,
       targetFatG: fat,
       targetFiberG: current?.targetFiberG ?? 30,
+      targetWaterMl: current?.targetWaterMl ?? DEFAULT_TARGET_WATER_ML,
       targetWeeklyWeightDeltaKg: current?.targetWeeklyWeightDeltaKg ?? null,
       estimatedTdeeKcal: nextEstimatedTdee,
       notes: input.notes || "Weekly adaptive check-in",

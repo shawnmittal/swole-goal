@@ -14,6 +14,38 @@ export function generateId(prefix = "id"): string {
 }
 
 export const LB_PER_KG = 2.2046226218;
+export const ML_PER_OZ = 29.5735;
+
+export function ozToMl(oz: number): number {
+  return Math.round(oz * ML_PER_OZ);
+}
+
+export function mlToOz(ml: number): number {
+  return Math.round(ml / ML_PER_OZ);
+}
+
+export function formatWater(
+  ml: number | null | undefined,
+  unitSystem: string = "imperial"
+): string {
+  if (ml == null || Number.isNaN(ml)) return "—";
+  if (unitSystem === "metric") {
+    if (ml >= 1000) {
+      const liters = (ml / 1000).toFixed(2).replace(/\.?0+$/, "");
+      return `${liters} L`;
+    }
+    return `${Math.round(ml)} ml`;
+  }
+  return `${mlToOz(ml)} oz`;
+}
+
+export function displayWaterNumber(
+  ml: number | null | undefined,
+  unitSystem: string = "imperial"
+): number | null {
+  if (ml == null || Number.isNaN(ml)) return null;
+  return unitSystem === "metric" ? Math.round(ml) : mlToOz(ml);
+}
 
 export function lbToKg(lb: number): number {
   return Math.round((lb / LB_PER_KG) * 1000) / 1000;

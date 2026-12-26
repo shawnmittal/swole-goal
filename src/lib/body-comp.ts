@@ -784,6 +784,11 @@ export interface ProgressResponse {
     proteinG: number | null;
     targetProteinG: number;
   }[];
+  hydrationSeries: {
+    date: string;
+    water: number | null; // null = nothing logged; oz (imperial) or ml (metric)
+    targetWater: number;
+  }[];
   topLiftsSeries: {
     exerciseId: string;
     name: string;

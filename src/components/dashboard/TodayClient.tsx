@@ -4,11 +4,16 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Camera,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Droplets,
   Dumbbell,
+  Flame,
   Play,
+  Plus,
+  RotateCcw,
   Scale,
   Sparkles,
   Trash2,
@@ -30,7 +35,9 @@ import {
   cn,
   displayWeightNumber,
   formatShortDate,
+  formatWater,
   formatWeight,
+  ozToMl,
   shiftLocalDate,
 } from "@/lib/utils";
 
@@ -180,6 +187,11 @@ export function TodayClient() {
           />
         </div>
         <div className="space-y-4 sm:space-y-5 lg:col-span-5">
+          <HydrationCard
+            data={data}
+            onChanged={notifyDataChanged}
+            onOpenModal={() => openCapture("water", data.localDate)}
+          />
           <LiftingCard data={data} />
           <ScaleCard data={data} onSync={() => openCapture("scale")} />
         </div>
@@ -375,6 +387,161 @@ function MacroCard({
           </Button>
         </div>
       </div>
+    </Card>
+  );
+}
+
+function HydrationCard({
+  data,
+  onChanged,
+  onOpenModal,
+}: {
+  data: DashboardPayload;
+  onChanged: () => void;
+  onOpenModal: () => void;
+}) {
+  const h = data.hydration;
+  const units = data.settings.unitSystem;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const quickAmounts =
+    units === "metric"
+      ? [
+          { label: "+250 ml", ml: 250 },
+          { label: "+500 ml", ml: 500 },
+          { label: "+750 ml", ml: 750 },
+          { label: "+1 L", ml: 1000 },
+        ]
+      : [
+          { label: "+8 oz", ml: ozToMl(8) },
+          { label: "+16 oz", ml: ozToMl(16) },
+          { label: "+24 oz", ml: ozToMl(24) },
+          { label: "+32 oz", ml: ozToMl(32) },
+        ];
+
+  const lastEntry = h.entries.length > 0 ? h.entries[h.entries.length - 1] : null;
+
+  const quickAdd = async (amountMl: number) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/hydration", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          localDate: data.localDate,
+          amountMl,
+          drinkType: "water",
+        }),
+      });
+      if (!res.ok) throw new Error(await errorMessage(res, "Couldn't log water."));
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't log water.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const undoLast = async () => {
+    if (!lastEntry) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/hydration/${encodeURIComponent(lastEntry.id)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) throw new Error(await errorMessage(res, "Couldn't undo entry."));
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't undo entry.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Droplets className="h-4 w-4 text-sky-400" />
+          Hydration
+        </CardTitle>
+        {h.hitGoal ? (
+          <Badge variant="sky">
+            <Check className="h-3 w-3" />
+            {h.streakDays > 1 ? `Goal hit · ${h.streakDays}d` : "Goal hit"}
+          </Badge>
+        ) : h.streakDays > 0 ? (
+          <Badge variant="sky">
+            <Flame className="h-3 w-3" />
+            {h.streakDays}d streak
+          </Badge>
+        ) : (
+          <span className="text-xs tabular-nums text-zinc-400">{h.progressPct}%</span>
+        )}
+      </CardHeader>
+
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="tabular-nums">
+          <span className="text-2xl font-bold tracking-tight text-sky-400">
+            {formatWater(h.totalMl, units)}
+          </span>
+          <span className="ml-1.5 text-sm text-zinc-400">/ {formatWater(h.targetMl, units)}</span>
+        </div>
+        <span className="text-xs text-zinc-400">
+          {h.hitGoal
+            ? `${h.entries.length} ${h.entries.length === 1 ? "pour" : "pours"} logged`
+            : `${formatWater(h.remainingMl, units)} to go`}
+        </span>
+      </div>
+
+      <ProgressBar
+        value={h.totalMl}
+        max={h.targetMl}
+        colorClass="bg-sky-400"
+        className="mt-2.5 h-2.5"
+      />
+
+      <div className="mt-3.5 grid grid-cols-4 gap-2">
+        {quickAmounts.map((q) => (
+          <button
+            key={q.label}
+            type="button"
+            disabled={busy}
+            onClick={() => quickAdd(q.ml)}
+            className="h-9 rounded-xl border border-zinc-800 bg-zinc-950/60 text-xs font-semibold tabular-nums text-zinc-200 transition hover:border-sky-500/50 hover:bg-sky-500/10 hover:text-sky-300 active:scale-[0.97] disabled:opacity-50 cursor-pointer"
+          >
+            {q.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="mt-2.5 flex items-center gap-2">
+        <Button variant="outline" size="sm" className="flex-1" onClick={onOpenModal}>
+          <Plus className="h-3.5 w-3.5" />
+          Custom / Log ({h.entries.length})
+        </Button>
+        {lastEntry && (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={undoLast}
+            title={`Undo ${formatWater(lastEntry.amountMl, units)}`}
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Undo
+          </Button>
+        )}
+      </div>
+
+      {error && (
+        <p role="alert" className="mt-2 text-xs text-rose-400">
+          {error}
+        </p>
+      )}
     </Card>
   );
 }

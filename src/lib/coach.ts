@@ -9,6 +9,7 @@ import {
   goalPeriods,
   trainingPrograms,
   userSettings,
+  waterLogs,
   workoutSets,
   workoutTemplateExercises,
   workoutTemplates,
@@ -23,7 +24,9 @@ import {
   TDEE_MAX_WEEKLY_CALORIE_CHANGE,
   type AdaptiveTdeeResult,
 } from "@/lib/body-comp";
+import { DEFAULT_TARGET_WATER_ML } from "@/lib/hydration";
 import {
+  displayWaterNumber,
   displayWeightNumber,
   getLocalDateString,
   shiftLocalDate,
@@ -188,7 +191,7 @@ export async function assembleCoachContext() {
   // Finished days only: today's partial totals are reported separately in todayNutrition.
   const since = shiftLocalDate(today, -14);
 
-  const [goal, meals, summaries, measurements, recentWorkouts, active] =
+  const [goal, meals, todayWaters, summaries, measurements, recentWorkouts, active] =
     await Promise.all([
       getGoalForDate(today),
       db
@@ -196,6 +199,7 @@ export async function assembleCoachContext() {
         .from(foodLogs)
         .where(eq(foodLogs.localDate, today))
         .orderBy(asc(foodLogs.loggedAt)),
+      db.select().from(waterLogs).where(eq(waterLogs.localDate, today)),
       db
         .select()
         .from(dailySummaries)
@@ -237,10 +241,15 @@ export async function assembleCoachContext() {
     localTime = new Date().toISOString();
   }
 
+  const waterUnit = unitSystem === "metric" ? "ml" : "oz";
+  const todayWaterMl = todayWaters.reduce((total, row) => total + row.amountMl, 0);
+  const targetWaterMl = goal?.targetWaterMl ?? DEFAULT_TARGET_WATER_ML;
+
   return {
     today,
     localTime,
     weightUnit: unit,
+    waterUnit,
     athlete: {
       name: settings?.displayName ?? "Athlete",
       heightCm: settings?.heightCm ?? null,
@@ -255,6 +264,7 @@ export async function assembleCoachContext() {
       carbsG: goal.targetCarbsG,
       fatG: goal.targetFatG,
       fiberG: goal.targetFiberG,
+      waterTarget: displayWaterNumber(targetWaterMl, unitSystem),
       weeklyWeightChange: w(goal.targetWeeklyWeightDeltaKg),
       estTdeeKcal: goal.estimatedTdeeKcal,
     },
@@ -270,14 +280,20 @@ export async function assembleCoachContext() {
         (m) => `${m.mealType}: ${m.title} (${m.totalCalories} kcal, ${Math.round(m.totalProteinG)}g P)`
       ),
     },
+    todayHydration: {
+      logged: displayWaterNumber(todayWaterMl, unitSystem),
+      target: displayWaterNumber(targetWaterMl, unitSystem),
+      unit: waterUnit,
+    },
     last14Days: {
-      columns: "date,kcal,proteinG,trained (null kcal = nothing logged)",
+      columns: `date,kcal,proteinG,water_${waterUnit},trained (null kcal = nothing logged)`,
       rows: summaries.map((s) => {
         const logged = s.calories > 0;
         return [
           s.localDate.slice(5),
           logged ? s.calories : null,
           logged ? Math.round(s.proteinG) : null,
+          s.waterMl > 0 ? displayWaterNumber(s.waterMl, unitSystem) : null,
           s.workoutCompleted ? 1 : 0,
         ];
       }),
@@ -323,7 +339,7 @@ export async function assembleCoachContext() {
 
 export type CoachContext = Awaited<ReturnType<typeof assembleCoachContext>>;
 
-export const COACH_SYSTEM_PROMPT = `You are the Swole Goal coach: a concise, motivating, evidence-based personal fitness and nutrition coach for one person. Every message comes with a JSON briefing of their real data: macro targets and intake, GE smart-scale body composition, and lifting log and program.
+export const COACH_SYSTEM_PROMPT = `You are the Swole Goal coach: a concise, motivating, evidence-based personal fitness and nutrition coach for one person. Every message comes with a JSON briefing of their real data: macro targets and intake, daily hydration, GE smart-scale body composition, and lifting log and program.
 
 Ground rules:
 - Use their actual numbers. Quote the specific calories, grams, weights, reps, or dates behind your advice. Never give generic boilerplate when the briefing has the figure.

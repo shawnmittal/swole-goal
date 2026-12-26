@@ -454,7 +454,7 @@ function AdaptiveTdeeCard({ tdee, unitSystem }: { tdee: AdaptiveTdeeResult; unit
   );
 }
 
-function AdherenceChart({
+function AdherenceChart<T extends { date: string }>({
   series,
   dataKey,
   targetKey,
@@ -462,9 +462,9 @@ function AdherenceChart({
   unit,
   color,
 }: {
-  series: ProgressResponse["nutritionSeries"];
-  dataKey: "calories" | "proteinG";
-  targetKey: "targetCalories" | "targetProteinG";
+  series: T[];
+  dataKey: Extract<keyof T, string>;
+  targetKey: Extract<keyof T, string>;
   name: string;
   unit: string;
   color: string;
@@ -873,6 +873,23 @@ export function ProgressClient() {
               </div>
             ) : (
               <EmptyChart>Log meals to compare your intake with your targets.</EmptyChart>
+            )}
+          </Card>
+          <Card>
+            <CardHeader>
+              <CardTitle>Hydration consistency</CardTitle>
+            </CardHeader>
+            {data.progress.hydrationSeries.length ? (
+              <AdherenceChart
+                series={data.progress.hydrationSeries}
+                dataKey="water"
+                targetKey="targetWater"
+                name="Water"
+                unit={data.progress.unitSystem === "metric" ? "ml" : "oz"}
+                color={COLORS.sky}
+              />
+            ) : (
+              <EmptyChart>Log water on Today to chart your daily hydration consistency.</EmptyChart>
             )}
           </Card>
           <StrengthCard data={data.progress} />

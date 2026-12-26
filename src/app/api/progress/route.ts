@@ -17,8 +17,10 @@ import {
   resolveLeanMassKg,
   type ProgressResponse,
 } from "@/lib/body-comp";
+import { DEFAULT_TARGET_WATER_ML } from "@/lib/hydration";
 import {
   calculateE1RM,
+  displayWaterNumber,
   displayWeightNumber,
   getLocalDateString,
   shiftLocalDate,
@@ -119,6 +121,22 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  const hydrationSeries: ProgressResponse["hydrationSeries"] = [];
+  const firstWaterDay = summaries.find((s) => s.waterMl > 0)?.localDate;
+  if (firstWaterDay) {
+    for (let date = firstWaterDay; date <= today; date = shiftLocalDate(date, 1)) {
+      const summary = summaryByDate.get(date);
+      const goal = goalForDate(goals, date);
+      const logged = summary != null && summary.waterMl > 0;
+      hydrationSeries.push({
+        date,
+        water: logged ? displayWaterNumber(summary.waterMl, unitSystem) : null,
+        targetWater:
+          displayWaterNumber(goal?.targetWaterMl ?? DEFAULT_TARGET_WATER_ML, unitSystem) ?? 100,
+      });
+    }
+  }
+
   const lifts = new Map<string, { name: string; setCount: number; best: Map<string, number> }>();
   const muscleSets = new Map<string, number>();
   const weekStart = shiftLocalDate(today, -6);
@@ -139,6 +157,7 @@ export async function GET(req: NextRequest) {
     unitSystem,
     bodySeries,
     nutritionSeries,
+    hydrationSeries,
     topLiftsSeries: [...lifts.entries()]
       .sort(([, a], [, b]) => b.setCount - a.setCount || a.name.localeCompare(b.name))
       .slice(0, 4)

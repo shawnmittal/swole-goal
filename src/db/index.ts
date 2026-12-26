@@ -45,6 +45,7 @@ function bootstrapSchema(sqlite: Database.Database) {
       target_carbs_g INTEGER NOT NULL DEFAULT 210,
       target_fat_g INTEGER NOT NULL DEFAULT 70,
       target_fiber_g INTEGER NOT NULL DEFAULT 30,
+      target_water_ml INTEGER NOT NULL DEFAULT 2957,
       target_weekly_weight_delta_kg REAL DEFAULT -0.35,
       estimated_tdee_kcal INTEGER DEFAULT 2600,
       notes TEXT,
@@ -259,6 +260,8 @@ function bootstrapSchema(sqlite: Database.Database) {
       fiber_g REAL NOT NULL DEFAULT 0,
       hit_calorie_goal INTEGER NOT NULL DEFAULT 0,
       hit_protein_goal INTEGER NOT NULL DEFAULT 0,
+      water_ml INTEGER NOT NULL DEFAULT 0,
+      hit_water_goal INTEGER NOT NULL DEFAULT 0,
       alcohol_free INTEGER NOT NULL DEFAULT 1,
       net_money_saved_cents INTEGER NOT NULL DEFAULT 0,
       empty_kcal_avoided INTEGER NOT NULL DEFAULT 0,
@@ -268,6 +271,16 @@ function bootstrapSchema(sqlite: Database.Database) {
       trend_weight_kg REAL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS water_logs (
+      id TEXT PRIMARY KEY,
+      local_date TEXT NOT NULL,
+      logged_at TEXT NOT NULL,
+      amount_ml INTEGER NOT NULL,
+      drink_type TEXT NOT NULL DEFAULT 'water',
+      note TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_water_logs_local_date ON water_logs(local_date);
 
     CREATE TABLE IF NOT EXISTS ai_coach_messages (
       id TEXT PRIMARY KEY,
@@ -282,6 +295,17 @@ function bootstrapSchema(sqlite: Database.Database) {
   `);
 
   const now = new Date().toISOString();
+
+  // Safe idempotent column migrations for existing databases.
+  const ensureColumn = (table: string, column: string, definition: string) => {
+    const cols = sqlite.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    if (!cols.some((c) => c.name === column)) {
+      sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition};`);
+    }
+  };
+  ensureColumn("goal_periods", "target_water_ml", "INTEGER NOT NULL DEFAULT 2957");
+  ensureColumn("daily_summaries", "water_ml", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn("daily_summaries", "hit_water_goal", "INTEGER NOT NULL DEFAULT 0");
 
   // Safely ensure at most one active (ended_at IS NULL) workout exists before adding the partial unique index.
   try {

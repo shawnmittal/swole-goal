@@ -12,6 +12,7 @@ import {
   Settings,
   ClipboardList,
   Camera,
+  Droplets,
   Scale,
   Command,
   Sun,
@@ -280,17 +281,16 @@ function ShellInner({
                 </div>
               </button>
 
-              <Link
-                href="/plans"
-                onClick={closeCapture}
-                className="flex flex-col items-start gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-left hover:bg-amber-500/15 transition"
+              <button
+                onClick={() => openCapture("water")}
+                className="flex flex-col items-start gap-2 rounded-2xl border border-sky-500/30 bg-sky-500/10 p-4 text-left hover:bg-sky-500/15 transition cursor-pointer"
               >
-                <ClipboardList className="w-6 h-6 text-amber-400" />
+                <Droplets className="w-6 h-6 text-sky-400" />
                 <div>
-                  <div className="text-sm font-semibold text-zinc-100">AI Lifting Plans</div>
-                  <div className="text-xs text-zinc-400">Generate or tweak program</div>
+                  <div className="text-sm font-semibold text-zinc-100">Log Water</div>
+                  <div className="text-xs text-zinc-400">Quick pour &amp; electrolytes</div>
                 </div>
-              </Link>
+              </button>
 
               <Link
                 href="/lift"

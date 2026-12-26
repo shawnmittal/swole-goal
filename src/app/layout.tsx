@@ -6,7 +6,7 @@ import { GlobalCaptureModals } from "@/components/layout/GlobalCaptureModals";
 export const metadata: Metadata = {
   title: "Swole Goal — AI Fitness Tracker",
   description:
-    "Personal AI-assisted fitness app: photo macro tracking, Gemini lifting plans, and GE body composition scale sync.",
+    "Personal AI-assisted fitness app: photo macro tracking, hydration logging, Gemini lifting plans, and GE body composition scale sync.",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,

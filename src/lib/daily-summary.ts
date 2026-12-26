@@ -5,15 +5,18 @@ import {
   dailySummaries,
   foodLogs,
   goalPeriods,
+  waterLogs,
   workouts,
 } from "@/db/schema";
+import { DEFAULT_TARGET_WATER_ML } from "@/lib/hydration";
 
 /**
  * Recomputes and upserts the pre-aggregated daily_summaries row for a given YYYY-MM-DD date.
  */
 export async function recomputeDailySummary(localDate: string) {
-  const [meals, dayWorkouts, dayMeasurements, activeGoals] = await Promise.all([
+  const [meals, waters, dayWorkouts, dayMeasurements, activeGoals] = await Promise.all([
     db.select().from(foodLogs).where(eq(foodLogs.localDate, localDate)),
+    db.select().from(waterLogs).where(eq(waterLogs.localDate, localDate)),
     db.select().from(workouts).where(eq(workouts.localDate, localDate)),
     db
       .select()
@@ -47,8 +50,12 @@ export async function recomputeDailySummary(localDate: string) {
 
   const targetCals = goal?.targetCalories ?? 2200;
   const targetProtein = goal?.targetProteinG ?? 180;
+  const targetWaterMl = goal?.targetWaterMl ?? DEFAULT_TARGET_WATER_ML;
   const hitCalorieGoal = calories > 0 && Math.abs(calories - targetCals) <= Math.max(150, targetCals * 0.1);
   const hitProteinGoal = proteinG >= targetProtein * 0.9;
+
+  const waterMl = waters.reduce((sum, w) => sum + (w.amountMl || 0), 0);
+  const hitWaterGoal = targetWaterMl > 0 && waterMl >= targetWaterMl;
 
   const completedWorkouts = dayWorkouts.filter((w) => Boolean(w.endedAt));
   const workoutCompleted = completedWorkouts.length > 0;
@@ -70,6 +77,8 @@ export async function recomputeDailySummary(localDate: string) {
       fiberG,
       hitCalorieGoal,
       hitProteinGoal,
+      waterMl,
+      hitWaterGoal,
       alcoholFree: true,
       netMoneySavedCents: 0,
       emptyKcalAvoided: 0,
@@ -89,6 +98,8 @@ export async function recomputeDailySummary(localDate: string) {
         fiberG,
         hitCalorieGoal,
         hitProteinGoal,
+        waterMl,
+        hitWaterGoal,
         workoutCompleted,
         workoutVolumeKg,
         weightKg: latestMeasurement?.weightKg ?? null,

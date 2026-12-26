@@ -18,6 +18,7 @@ import {
   getWorkoutSetSummaries,
   startOfLocalWeek,
 } from "@/lib/coach";
+import { getHydrationDay } from "@/lib/hydration";
 import { getLocalDateString, shiftLocalDate } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -146,8 +147,9 @@ async function buildDashboard(requestedDate: string | null) {
   const localDate = requestedDate ?? today;
   const goal = await getGoalForDate(localDate);
 
-  const [nutrition, bodyComp, lifting] = await Promise.all([
+  const [nutrition, hydration, bodyComp, lifting] = await Promise.all([
     loadNutrition(localDate, goal?.targetCalories ?? 2200, goal?.targetProteinG ?? 180),
+    getHydrationDay(localDate),
     loadBodyComp(localDate),
     loadLifting(localDate, today),
   ]);
@@ -164,6 +166,7 @@ async function buildDashboard(requestedDate: string | null) {
     goal,
     geminiConfigured: isGeminiConfigured(),
     nutrition,
+    hydration,
     bodyComp,
     lifting,
   };
