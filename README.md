@@ -4,6 +4,27 @@
 
 A personal, local-first, AI-assisted fitness application built for **iPhone (installable PWA)** and **Desktop Web**, deployed on a local **k3s** cluster and accessed privately over **Tailscale**. Powered by **Google Gemini via OpenRouter** (**`google/gemini-4-neon`** for coaching & weekly adaptive check-ins, and **`google/gemini-3.8-flash`** for fast multimodal vision parsing & lifting plan generation/edits; direct Google Gemini API keys are also supported).
 
+## Screenshots
+
+### Today Dashboard (Dark & Light Themes)
+| Dark Mode | Light Mode |
+| :---: | :---: |
+| ![Today Dashboard — Dark Mode](assets/screenshots/today-dark.png) | ![Today Dashboard — Light Mode](assets/screenshots/today-light.png) |
+
+### Lifting Hub, Progress & GE Smart Scale, and AI Coach
+| Gym Mode & Weekly Muscle Volume | Progress, GE Scale & Adaptive TDEE |
+| :---: | :---: |
+| ![Lift Hub](assets/screenshots/lift-dark.png) | ![Progress & GE Smart Scale](assets/screenshots/progress-dark.png) |
+
+![AI Coach & Weekly Adaptive Check-In](assets/screenshots/coach-dark.png)
+
+### iPhone PWA (Mobile)
+<p align="center">
+  <img src="assets/screenshots/mobile-today-dark.png" width="300" alt="iPhone PWA Today Dashboard (Dark Mode)" />
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="assets/screenshots/mobile-lift-light.png" width="300" alt="iPhone PWA Lift Hub (Light Mode)" />
+</p>
+
 ## Features
 - **AI Photo Calorie & Macro Logging:** Snap a meal photo, nutrition label, or type/dictate what you ate -> `google/gemini-3.8-flash` returns structured items, macros, and explicit assumptions -> refine conversationally (*"half the rice, chicken thigh"*) -> save frequent meals to **My Meals** for 1-tap logging.
 - **Hydration Tracking:** 1-tap quick pours (`+8 / +16 / +24 / +32 oz` or `+250 / +500 / +750 ml / +1 L`), custom beverage & electrolyte logging, 1-tap undo, customizable daily water goal, hydration streak tracking, and Progress consistency charts.
