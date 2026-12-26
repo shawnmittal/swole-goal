@@ -18,6 +18,7 @@ import {
   type ProgressResponse,
 } from "@/lib/body-comp";
 import { DEFAULT_TARGET_WATER_ML } from "@/lib/hydration";
+import { getSupplementAdherence } from "@/lib/supplements";
 import {
   calculateE1RM,
   displayWaterNumber,
@@ -54,7 +55,7 @@ export async function GET(req: NextRequest) {
   const today = getLocalDateString(new Date(), timezone);
   const since = shiftLocalDate(today, -(range - 1));
 
-  const [measurements, summaries, goals, sets, adaptiveTdee] = await Promise.all([
+  const [measurements, summaries, goals, sets, adaptiveTdee, supplementAdherence] = await Promise.all([
     db
       .select()
       .from(bodyMeasurements)
@@ -89,6 +90,7 @@ export async function GET(req: NextRequest) {
       )
       .orderBy(asc(workouts.localDate)),
     computeAdaptiveTdee(),
+    getSupplementAdherence(range, today),
   ]);
 
   // Keep the last weigh-in of each day, matching daily_summaries.
@@ -173,6 +175,14 @@ export async function GET(req: NextRequest) {
     weeklyMuscleVolume: [...muscleSets.entries()]
       .map(([muscle, count]) => ({ muscle, sets: count }))
       .sort((a, b) => b.sets - a.sets || a.muscle.localeCompare(b.muscle)),
+    supplementAdherence: supplementAdherence.map(({ id, name, dosage, takenDays, totalDays, pct }) => ({
+      id,
+      name,
+      dosage,
+      takenDays,
+      totalDays,
+      pct,
+    })),
     adaptiveTdee,
   };
   return NextResponse.json(response);

@@ -591,14 +591,17 @@ function ReviewList({ title, icon, items }: { title: string; icon: React.ReactNo
 }
 
 function ContextSummary({ data }: { data: DashboardPayload }) {
-  const { nutrition, hydration, bodyComp, lifting, settings } = data;
-  const rows = [
+  const { nutrition, hydration, supplements, bodyComp, lifting, settings } = data;
+  const rows: [string, string][] = [
     ["Calories left today", `${nutrition.remainingCalories.toLocaleString()} kcal`],
     ["Protein left today", `${Math.max(0, Math.ceil(nutrition.remainingProteinG))} g`],
     [
       "Water today",
       `${formatWater(hydration.totalMl, settings.unitSystem)} / ${formatWater(hydration.targetMl, settings.unitSystem)}`,
     ],
+    ...(supplements.totalCount > 0
+      ? ([["Supplements today", `${supplements.takenCount}/${supplements.totalCount}`]] as [string, string][])
+      : []),
     ["Trend weight", formatWeight(bodyComp.trendWeightKg, settings.unitSystem)],
     [
       "Workouts this week",

@@ -25,6 +25,7 @@ import {
   type AdaptiveTdeeResult,
 } from "@/lib/body-comp";
 import { DEFAULT_TARGET_WATER_ML } from "@/lib/hydration";
+import { getSupplementAdherence, getSupplementsDay } from "@/lib/supplements";
 import {
   displayWaterNumber,
   displayWeightNumber,
@@ -191,28 +192,39 @@ export async function assembleCoachContext() {
   // Finished days only: today's partial totals are reported separately in todayNutrition.
   const since = shiftLocalDate(today, -14);
 
-  const [goal, meals, todayWaters, summaries, measurements, recentWorkouts, active] =
-    await Promise.all([
-      getGoalForDate(today),
-      db
-        .select()
-        .from(foodLogs)
-        .where(eq(foodLogs.localDate, today))
-        .orderBy(asc(foodLogs.loggedAt)),
-      db.select().from(waterLogs).where(eq(waterLogs.localDate, today)),
-      db
-        .select()
-        .from(dailySummaries)
-        .where(and(gte(dailySummaries.localDate, since), lt(dailySummaries.localDate, today)))
-        .orderBy(asc(dailySummaries.localDate)),
-      db
-        .select()
-        .from(bodyMeasurements)
-        .orderBy(desc(bodyMeasurements.localDate), desc(bodyMeasurements.measuredAt))
-        .limit(5),
-      db.select().from(workouts).orderBy(desc(workouts.startedAt)).limit(5),
-      getActiveProgram(today),
-    ]);
+  const [
+    goal,
+    meals,
+    todayWaters,
+    todaySupplements,
+    suppAdherence14d,
+    summaries,
+    measurements,
+    recentWorkouts,
+    active,
+  ] = await Promise.all([
+    getGoalForDate(today),
+    db
+      .select()
+      .from(foodLogs)
+      .where(eq(foodLogs.localDate, today))
+      .orderBy(asc(foodLogs.loggedAt)),
+    db.select().from(waterLogs).where(eq(waterLogs.localDate, today)),
+    getSupplementsDay(today),
+    getSupplementAdherence(14, today),
+    db
+      .select()
+      .from(dailySummaries)
+      .where(and(gte(dailySummaries.localDate, since), lt(dailySummaries.localDate, today)))
+      .orderBy(asc(dailySummaries.localDate)),
+    db
+      .select()
+      .from(bodyMeasurements)
+      .orderBy(desc(bodyMeasurements.localDate), desc(bodyMeasurements.measuredAt))
+      .limit(5),
+    db.select().from(workouts).orderBy(desc(workouts.startedAt)).limit(5),
+    getActiveProgram(today),
+  ]);
 
   const [setSummaries, upNextExercises] = await Promise.all([
     getWorkoutSetSummaries(recentWorkouts.map((x) => x.id)),
@@ -285,6 +297,17 @@ export async function assembleCoachContext() {
       target: displayWaterNumber(targetWaterMl, unitSystem),
       unit: waterUnit,
     },
+    ...(todaySupplements.totalCount > 0
+      ? {
+          supplements: {
+            today: `${todaySupplements.takenCount}/${todaySupplements.totalCount}`,
+            streakDays: todaySupplements.streakDays,
+            adherence14d: suppAdherence14d.map(
+              (s) => `${s.name}${s.dosage ? ` (${s.dosage})` : ""}: ${s.takenDays}/${s.totalDays}d (${s.pct}%)`
+            ),
+          },
+        }
+      : {}),
     last14Days: {
       columns: `date,kcal,proteinG,water_${waterUnit},trained (null kcal = nothing logged)`,
       rows: summaries.map((s) => {
@@ -339,13 +362,13 @@ export async function assembleCoachContext() {
 
 export type CoachContext = Awaited<ReturnType<typeof assembleCoachContext>>;
 
-export const COACH_SYSTEM_PROMPT = `You are the Swole Goal coach: a concise, motivating, evidence-based personal fitness and nutrition coach for one person. Every message comes with a JSON briefing of their real data: macro targets and intake, daily hydration, GE smart-scale body composition, and lifting log and program.
+export const COACH_SYSTEM_PROMPT = `You are the Swole Goal coach: a concise, motivating, evidence-based personal fitness and nutrition coach for one person. Every message comes with a JSON briefing of their real data: macro targets and intake, daily hydration, supplement stack consistency (if configured), GE smart-scale body composition, and lifting log and program.
 
 Ground rules:
 - Use their actual numbers. Quote the specific calories, grams, weights, reps, or dates behind your advice. Never give generic boilerplate when the briefing has the figure.
 - Never invent data. If something is missing or too sparse to judge, say so in one sentence and name what to log next. Days with null kcal were not logged; they are not fasting days.
 - Protein first, then calories, then carbs and fat. For meal ideas, give 2-3 concrete options with portions and approximate kcal and protein that fit what is REMAINING today, and account for the local time.
-- Judge body weight by the trend weight, not single weigh-ins. Consumer scale body fat and lean mass readings are noisy (hydration, time of day), so only draw conclusions from multi-week direction.
+- Judge body weight by the trend weight, not single weigh-ins. Consumer scale body fat and lean mass readings are noisy (hydration, sodium, starting/stopping creatine), so only draw conclusions from multi-week direction.
 - For lifting, reason from logged top sets and e1RM. Prefer small changes: add reps before load, adjust sets, manage fatigue, check sleep, protein and calories, or swap a variation.
 - Use the weight unit given in the briefing.
 - Do not recommend crash diets or fewer than 1400 kcal per day. For injury pain or disordered eating, recommend a qualified professional.

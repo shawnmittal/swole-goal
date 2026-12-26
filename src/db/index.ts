@@ -282,6 +282,25 @@ function bootstrapSchema(sqlite: Database.Database) {
     );
     CREATE INDEX IF NOT EXISTS idx_water_logs_local_date ON water_logs(local_date);
 
+    CREATE TABLE IF NOT EXISTS supplements (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      dosage TEXT,
+      timing TEXT NOT NULL DEFAULT 'anytime',
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS supplement_logs (
+      id TEXT PRIMARY KEY,
+      supplement_id TEXT NOT NULL REFERENCES supplements(id) ON DELETE CASCADE,
+      local_date TEXT NOT NULL,
+      taken_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_supplement_logs_unique ON supplement_logs(supplement_id, local_date);
+    CREATE INDEX IF NOT EXISTS idx_supplement_logs_local_date ON supplement_logs(local_date);
+
     CREATE TABLE IF NOT EXISTS ai_coach_messages (
       id TEXT PRIMARY KEY,
       thread_id TEXT NOT NULL DEFAULT 'default',

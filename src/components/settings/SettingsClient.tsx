@@ -8,6 +8,7 @@ import {
   Download,
   KeyRound,
   Loader2,
+  Pill,
   Scale,
   Server,
   Target,
@@ -19,6 +20,7 @@ import {
 import { useTheme, type ThemePreference } from "@/components/layout/ThemeContext";
 import type { SettingsPayload, SettingsUpdate } from "@/app/api/settings/route";
 import { useQuickCapture } from "@/components/layout/QuickCaptureContext";
+import { SupplementStackModal } from "@/components/supplements/SupplementStackModal";
 import { Badge, Button, Card, Input, Select } from "@/components/ui/primitives";
 import { cn, LB_PER_KG, mlToOz, ozToMl } from "@/lib/utils";
 
@@ -151,6 +153,7 @@ export function SettingsClient() {
       <AppearanceSection />
       <ProfileSection data={data} save={save} />
       <GoalSection data={data} save={save} />
+      <SupplementsSection />
       <ScaleSection
         tokenPreview={data.userSettings.webhookTokenPreview}
         unitSystem={data.userSettings.unitSystem}
@@ -588,6 +591,54 @@ function GoalSection({ data, save }: { data: SettingsPayload; save: SaveSettings
         )}
       </SectionForm>
     </Section>
+  );
+}
+
+function SupplementsSection() {
+  const { dataVersion } = useQuickCapture();
+  const [open, setOpen] = useState(false);
+  const [items, setItems] = useState<{ id: string; name: string; dosage: string | null; active: boolean }[]>([]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/supplements", { signal: controller.signal, cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => {
+        if (body?.stack) setItems(body.stack.filter((s: { active: boolean }) => s.active));
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [dataVersion]);
+
+  return (
+    <>
+      <Section
+        id="supplements"
+        icon={<Pill className="h-5 w-5" />}
+        title="Daily supplement stack"
+        description="Configure supplements like creatine, multivitamins, or fish oil for 1-tap daily check-offs on Today."
+      >
+        <div className="space-y-3">
+          {items.length > 0 ? (
+            <div className="flex flex-wrap gap-2">
+              {items.map((item) => (
+                <Badge key={item.id} variant="emerald">
+                  {item.name}
+                  {item.dosage ? ` · ${item.dosage}` : ""}
+                </Badge>
+              ))}
+            </div>
+          ) : (
+            <p className="text-sm text-zinc-400">No supplements configured yet.</p>
+          )}
+          <Button type="button" variant="secondary" onClick={() => setOpen(true)}>
+            <Pill className="h-4 w-4" />
+            {items.length > 0 ? "Edit supplement stack" : "Set up supplement stack"}
+          </Button>
+        </div>
+      </Section>
+      <SupplementStackModal open={open} onClose={() => setOpen(false)} />
+    </>
   );
 }
 

@@ -9,6 +9,8 @@ import {
   foodLogs,
   goalPeriods,
   savedMeals,
+  supplementLogs,
+  supplements,
   trainingPrograms,
   userSettings,
   waterLogs,
@@ -76,6 +78,8 @@ export async function GET(req: NextRequest) {
     foodLogItems: await db.select().from(foodLogItems),
     savedMeals: await db.select().from(savedMeals).orderBy(asc(savedMeals.createdAt)),
     waterLogs: await db.select().from(waterLogs).orderBy(asc(waterLogs.loggedAt)),
+    supplements: await db.select().from(supplements).orderBy(asc(supplements.sortOrder)),
+    supplementLogs: await db.select().from(supplementLogs).orderBy(asc(supplementLogs.takenAt)),
     bodyMeasurements: await db
       .select()
       .from(bodyMeasurements)

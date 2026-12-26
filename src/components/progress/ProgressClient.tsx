@@ -12,7 +12,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { Download, Flame, Loader2, Plus, Trash2 } from "lucide-react";
+import { Download, Flame, Loader2, Pill, Plus, Trash2 } from "lucide-react";
 import { useQuickCapture } from "@/components/layout/QuickCaptureContext";
 import {
   Badge,
@@ -598,6 +598,49 @@ function StrengthCard({ data }: { data: ProgressResponse }) {
   );
 }
 
+function SupplementAdherenceCard({
+  items,
+  range,
+}: {
+  items: ProgressResponse["supplementAdherence"];
+  range: number;
+}) {
+  if (!items.length) return null;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Pill className="h-4 w-4 text-emerald-400" />
+          Supplement consistency ({range}d)
+        </CardTitle>
+      </CardHeader>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {items.map((item) => (
+          <div
+            key={item.id}
+            className="rounded-xl border border-zinc-800/80 bg-zinc-950/50 p-3"
+          >
+            <div className="mb-1.5 flex items-baseline justify-between gap-2 text-xs">
+              <span className="truncate font-medium text-zinc-200">
+                {item.name}
+                {item.dosage ? <span className="ml-1.5 text-zinc-500">{item.dosage}</span> : null}
+              </span>
+              <span className="shrink-0 tabular-nums text-zinc-300">
+                {item.takenDays}/{item.totalDays}d ({item.pct}%)
+              </span>
+            </div>
+            <ProgressBar
+              value={item.takenDays}
+              max={item.totalDays}
+              colorClass={item.pct >= 80 ? "bg-emerald-500" : "bg-sky-500"}
+            />
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
 function WeighInTable({
   measurements,
   unitSystem,
@@ -893,6 +936,10 @@ export function ProgressClient() {
             )}
           </Card>
           <StrengthCard data={data.progress} />
+          <SupplementAdherenceCard
+            items={data.progress.supplementAdherence}
+            range={data.progress.range}
+          />
           <WeighInTable
             measurements={data.body.measurements}
             unitSystem={data.body.unitSystem}

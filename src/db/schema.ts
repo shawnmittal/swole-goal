@@ -322,6 +322,32 @@ export const waterLogs = sqliteTable(
   (table) => [index("idx_water_logs_local_date").on(table.localDate)]
 );
 
+export const supplements = sqliteTable("supplements", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  dosage: text("dosage"),
+  timing: text("timing").notNull().default("anytime"), // 'morning' | 'workout' | 'evening' | 'anytime'
+  sortOrder: integer("sort_order").notNull().default(0),
+  active: integer("active", { mode: "boolean" }).notNull().default(true),
+  createdAt: text("created_at").notNull(),
+});
+
+export const supplementLogs = sqliteTable(
+  "supplement_logs",
+  {
+    id: text("id").primaryKey(),
+    supplementId: text("supplement_id")
+      .notNull()
+      .references(() => supplements.id, { onDelete: "cascade" }),
+    localDate: text("local_date").notNull(), // YYYY-MM-DD
+    takenAt: text("taken_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_supplement_logs_unique").on(table.supplementId, table.localDate),
+    index("idx_supplement_logs_local_date").on(table.localDate),
+  ]
+);
+
 export const aiCoachMessages = sqliteTable(
   "ai_coach_messages",
   {
@@ -352,5 +378,7 @@ export type Workout = typeof workouts.$inferSelect;
 export type WorkoutSet = typeof workoutSets.$inferSelect;
 export type BodyMeasurement = typeof bodyMeasurements.$inferSelect;
 export type WaterLog = typeof waterLogs.$inferSelect;
+export type Supplement = typeof supplements.$inferSelect;
+export type SupplementLog = typeof supplementLogs.$inferSelect;
 export type DailySummary = typeof dailySummaries.$inferSelect;
 export type AiCoachMessage = typeof aiCoachMessages.$inferSelect;

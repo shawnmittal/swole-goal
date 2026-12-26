@@ -11,10 +11,12 @@ import {
   Droplets,
   Dumbbell,
   Flame,
+  Pill,
   Play,
   Plus,
   RotateCcw,
   Scale,
+  Settings2,
   Sparkles,
   Trash2,
   Trophy,
@@ -23,6 +25,8 @@ import {
 } from "lucide-react";
 import type { DashboardPayload } from "@/app/api/dashboard/route";
 import { useQuickCapture } from "@/components/layout/QuickCaptureContext";
+import { SupplementStackModal } from "@/components/supplements/SupplementStackModal";
+import { SUPPLEMENT_PRESETS, TIMING_LABELS } from "@/lib/supplements-shared";
 import {
   Badge,
   Button,
@@ -192,6 +196,7 @@ export function TodayClient() {
             onChanged={notifyDataChanged}
             onOpenModal={() => openCapture("water", data.localDate)}
           />
+          <SupplementsCard data={data} onChanged={notifyDataChanged} />
           <LiftingCard data={data} />
           <ScaleCard data={data} onSync={() => openCapture("scale")} />
         </div>
@@ -543,6 +548,214 @@ function HydrationCard({
         </p>
       )}
     </Card>
+  );
+}
+
+function SupplementsCard({
+  data,
+  onChanged,
+}: {
+  data: DashboardPayload;
+  onChanged: () => void;
+}) {
+  const s = data.supplements;
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [manageOpen, setManageOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const toggleItem = async (supplementId: string, nextTaken: boolean) => {
+    setBusyId(supplementId);
+    setError(null);
+    try {
+      const res = await fetch("/api/supplements/log", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          supplementId,
+          localDate: data.localDate,
+          taken: nextTaken,
+        }),
+      });
+      if (!res.ok) throw new Error(await errorMessage(res, "Couldn't update supplement."));
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't update supplement.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const takeAll = async () => {
+    setBusyId("__all__");
+    setError(null);
+    try {
+      const res = await fetch("/api/supplements/log", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          takeAll: true,
+          taken: true,
+          localDate: data.localDate,
+        }),
+      });
+      if (!res.ok) throw new Error(await errorMessage(res, "Couldn't mark stack taken."));
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't mark stack taken.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const quickAddPreset = async (preset: (typeof SUPPLEMENT_PRESETS)[number]) => {
+    setBusyId(preset.name);
+    setError(null);
+    try {
+      const res = await fetch("/api/supplements", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(preset),
+      });
+      if (!res.ok) throw new Error(await errorMessage(res, "Couldn't add supplement."));
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't add supplement.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const distinctTimings = new Set(s.items.map((i) => i.timing));
+  const showTimingTag = distinctTimings.size > 1;
+
+  return (
+    <>
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Pill className="h-4 w-4 text-emerald-400" />
+            Supplements
+          </CardTitle>
+          <div className="flex items-center gap-2">
+            {s.totalCount > 0 &&
+              (s.allTaken ? (
+                <Badge variant="emerald">
+                  <Check className="h-3 w-3" />
+                  {s.streakDays > 1 ? `All taken · ${s.streakDays}d` : "All taken"}
+                </Badge>
+              ) : (
+                <span className="text-xs tabular-nums text-zinc-400">
+                  {s.takenCount}/{s.totalCount}
+                  {s.streakDays > 0 ? ` · ${s.streakDays}d` : ""}
+                </span>
+              ))}
+            <button
+              type="button"
+              onClick={() => setManageOpen(true)}
+              aria-label="Edit supplement stack"
+              className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 transition cursor-pointer"
+            >
+              <Settings2 className="h-4 w-4" />
+            </button>
+          </div>
+        </CardHeader>
+
+        {s.totalCount === 0 ? (
+          <div className="space-y-3">
+            <p className="text-xs text-zinc-400">
+              Tap to build your daily stack (1-tap check-offs each day):
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {SUPPLEMENT_PRESETS.slice(0, 4).map((p) => (
+                <button
+                  key={p.name}
+                  type="button"
+                  disabled={busyId !== null}
+                  onClick={() => quickAddPreset(p)}
+                  className="inline-flex items-center gap-1 rounded-full border border-zinc-800 bg-zinc-950/60 px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-emerald-500/50 hover:bg-emerald-500/10 hover:text-emerald-300 disabled:opacity-50 cursor-pointer"
+                >
+                  <Plus className="h-3 w-3" />
+                  {p.name.replace(" Monohydrate", "").replace(" Fish Oil", "")}
+                  <span className="text-zinc-500">{p.dosage}</span>
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setManageOpen(true)}
+                className="inline-flex items-center gap-1 rounded-full border border-dashed border-zinc-700 px-2.5 py-1.5 text-xs font-medium text-zinc-400 hover:border-zinc-500 hover:text-zinc-200 transition cursor-pointer"
+              >
+                + Custom
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="space-y-1.5">
+              {s.items.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={busyId !== null}
+                  onClick={() => toggleItem(item.id, !item.taken)}
+                  aria-pressed={item.taken}
+                  className={cn(
+                    "flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-sm transition active:scale-[0.99] disabled:opacity-60 cursor-pointer",
+                    item.taken
+                      ? "border-emerald-500/40 bg-emerald-500/10 text-zinc-100"
+                      : "border-zinc-800 bg-zinc-950/60 text-zinc-300 hover:border-zinc-700"
+                  )}
+                >
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      className={cn(
+                        "flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition",
+                        item.taken
+                          ? "border-emerald-500 bg-emerald-500 text-zinc-950"
+                          : "border-zinc-700 bg-zinc-900"
+                      )}
+                    >
+                      {item.taken && <Check className="h-3.5 w-3.5 stroke-[3]" />}
+                    </span>
+                    <span className={cn("truncate font-medium", item.taken && "text-zinc-100")}>
+                      {item.name}
+                    </span>
+                    {item.dosage && (
+                      <span className="shrink-0 text-xs text-zinc-400">{item.dosage}</span>
+                    )}
+                  </span>
+                  {showTimingTag && item.timing !== "anytime" && (
+                    <span className="shrink-0 text-[11px] text-zinc-500">
+                      {TIMING_LABELS[item.timing]}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+
+            {!s.allTaken && s.totalCount > 1 && (
+              <Button
+                variant="secondary"
+                size="sm"
+                className="mt-3 w-full"
+                disabled={busyId !== null}
+                onClick={takeAll}
+              >
+                <Check className="h-3.5 w-3.5" />
+                {busyId === "__all__" ? "Saving…" : "Mark all taken"}
+              </Button>
+            )}
+          </>
+        )}
+
+        {error && (
+          <p role="alert" className="mt-2 text-xs text-rose-400">
+            {error}
+          </p>
+        )}
+      </Card>
+
+      <SupplementStackModal open={manageOpen} onClose={() => setManageOpen(false)} />
+    </>
   );
 }
 

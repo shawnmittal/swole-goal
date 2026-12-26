@@ -796,5 +796,13 @@ export interface ProgressResponse {
     points: { date: string; e1rm: number }[];
   }[];
   weeklyMuscleVolume: { muscle: string; sets: number }[];
+  supplementAdherence: {
+    id: string;
+    name: string;
+    dosage: string | null;
+    takenDays: number;
+    totalDays: number;
+    pct: number;
+  }[];
   adaptiveTdee: AdaptiveTdeeResult;
 }
