@@ -302,6 +302,15 @@ function bootstrapSchema(sqlite: Database.Database) {
     CREATE UNIQUE INDEX IF NOT EXISTS idx_supplement_logs_unique ON supplement_logs(supplement_id, local_date);
     CREATE INDEX IF NOT EXISTS idx_supplement_logs_local_date ON supplement_logs(local_date);
 
+    CREATE TABLE IF NOT EXISTS meal_analysis_jobs (
+      id TEXT PRIMARY KEY,
+      status TEXT NOT NULL DEFAULT 'pending',
+      result_json TEXT,
+      error_message TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS ai_coach_messages (
       id TEXT PRIMARY KEY,
       thread_id TEXT NOT NULL DEFAULT 'default',

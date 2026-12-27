@@ -5,6 +5,13 @@ import { z } from "zod";
 import { getUploadsDir } from "@/db";
 import { isGeminiConfigured } from "@/lib/ai";
 import { verifyRequestAuth } from "@/lib/auth";
+import {
+  completeMealAnalysisJob,
+  createMealAnalysisJob,
+  failMealAnalysisJob,
+  pruneOldMealAnalysisJobs,
+  REQUEST_ID_RE,
+} from "@/lib/meal-analysis-jobs";
 import { analyzeMealWithGemini, MealInputModeSchema, saveMealImage } from "@/lib/nutrition";
 
 export const runtime = "nodejs";
@@ -14,6 +21,7 @@ const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 const MAX_IMAGES = 5;
 
 const FieldsSchema = z.object({
+  requestId: z.string().regex(REQUEST_ID_RE).nullish(),
   inputMode: MealInputModeSchema.optional(),
   contextNote: z.string().trim().max(2000).nullish(),
   text: z.string().trim().max(5000).nullish(),
@@ -50,6 +58,7 @@ export async function POST(req: NextRequest) {
         uploads.push(Buffer.from(await file.arrayBuffer()));
       }
       rawFields = {
+        requestId: form.get("requestId") ?? undefined,
         inputMode: form.get("inputMode") ?? undefined,
         contextNote: form.get("contextNote"),
         text: form.get("text"),
@@ -83,6 +92,12 @@ export async function POST(req: NextRequest) {
   const text = fields.data.text || undefined;
   if (uploads.length === 0 && !text) return badRequest("Provide a photo or a meal description.");
 
+  const requestId = fields.data.requestId ?? null;
+  if (requestId) {
+    void pruneOldMealAnalysisJobs().catch(() => {});
+    await createMealAnalysisJob(requestId);
+  }
+
   const savedPaths: string[] = [];
   const processedImages: Array<{ buffer: Buffer; mimeType: string }> = [];
   if (uploads.length > 0) {
@@ -98,30 +113,42 @@ export async function POST(req: NextRequest) {
       await Promise.all(
         savedPaths.map((p) => fs.rm(path.join(getUploadsDir(), p), { force: true }))
       );
-      return badRequest("One of the images couldn't be processed. Try JPEG or PNG.");
+      const msg = "One of the images couldn't be processed. Try JPEG or PNG.";
+      if (requestId) await failMealAnalysisJob(requestId, msg);
+      return badRequest(msg);
     }
   }
 
-  try {
-    const result = await analyzeMealWithGemini({
-      images: processedImages,
-      text,
-      contextNote: fields.data.contextNote || undefined,
-      inputMode: fields.data.inputMode ?? (uploads.length > 0 ? "photo" : "text"),
-    });
-    return NextResponse.json({
-      ...result,
-      imagePath: savedPaths[0] ?? null,
-      imagePaths: savedPaths,
-    });
-  } catch (err) {
-    console.error("Meal analysis failed", err);
-    await Promise.all(
-      savedPaths.map((p) => fs.rm(path.join(getUploadsDir(), p), { force: true }))
-    );
-    return NextResponse.json(
-      { error: "Gemini couldn't analyze this meal. Try again, or log it manually." },
-      { status: 502 }
-    );
+  // Run analysis detached from client disconnects so iOS Safari app-switching never loses the result.
+  const work = (async () => {
+    try {
+      const result = await analyzeMealWithGemini({
+        images: processedImages,
+        text,
+        contextNote: fields.data.contextNote || undefined,
+        inputMode: fields.data.inputMode ?? (uploads.length > 0 ? "photo" : "text"),
+      });
+      const payload = {
+        ...result,
+        imagePath: savedPaths[0] ?? null,
+        imagePaths: savedPaths,
+      };
+      if (requestId) await completeMealAnalysisJob(requestId, payload);
+      return { ok: true as const, payload };
+    } catch (err) {
+      console.error("Meal analysis failed", err);
+      await Promise.all(
+        savedPaths.map((p) => fs.rm(path.join(getUploadsDir(), p), { force: true }))
+      );
+      const msg = "Gemini couldn't analyze this meal. Try again, or log it manually.";
+      if (requestId) await failMealAnalysisJob(requestId, msg);
+      return { ok: false as const, error: msg };
+    }
+  })();
+
+  const outcome = await work;
+  if (!outcome.ok) {
+    return NextResponse.json({ error: outcome.error }, { status: 502 });
   }
+  return NextResponse.json(outcome.payload);
 }

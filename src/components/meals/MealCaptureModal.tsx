@@ -56,6 +56,143 @@ interface AttachedPhoto {
 }
 
 const MAX_PHOTOS = 5;
+const PENDING_ANALYSIS_KEY = "swole:pending-meal-analysis";
+const PENDING_MAX_AGE_MS = 5 * 60 * 1000;
+
+interface PendingMealAnalysis {
+  requestId: string;
+  inputMode: MealInputMode;
+  note: string;
+  localDate: string;
+  mealType: string;
+  startedAt: number;
+}
+
+type AnalyzePayload = MealAnalysisResponse & {
+  imagePath: string | null;
+  imagePaths?: string[];
+};
+
+function loadPendingAnalysis(): PendingMealAnalysis | null {
+  try {
+    const raw = sessionStorage.getItem(PENDING_ANALYSIS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PendingMealAnalysis;
+    if (!parsed?.requestId || Date.now() - parsed.startedAt > PENDING_MAX_AGE_MS) {
+      sessionStorage.removeItem(PENDING_ANALYSIS_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function savePendingAnalysis(pending: PendingMealAnalysis) {
+  try {
+    sessionStorage.setItem(PENDING_ANALYSIS_KEY, JSON.stringify(pending));
+  } catch {
+    // Ignore private browsing storage errors.
+  }
+}
+
+function clearPendingAnalysis() {
+  try {
+    sessionStorage.removeItem(PENDING_ANALYSIS_KEY);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function waitForVisible(signal: AbortSignal): Promise<void> {
+  if (typeof document === "undefined" || document.visibilityState === "visible") {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const done = () => {
+      document.removeEventListener("visibilitychange", onChange);
+      window.removeEventListener("focus", done);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const onChange = () => {
+      if (document.visibilityState === "visible") done();
+    };
+    document.addEventListener("visibilitychange", onChange);
+    window.addEventListener("focus", done);
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
+
+function waitMs(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function pollAnalysisJob(
+  requestId: string,
+  signal: AbortSignal
+): Promise<AnalyzePayload> {
+  const deadline = Date.now() + 90_000;
+  let notFoundRetries = 0;
+
+  while (!signal.aborted && Date.now() < deadline) {
+    await waitForVisible(signal);
+    if (signal.aborted) break;
+
+    try {
+      const res = await fetch(`/api/meals/analyze/${encodeURIComponent(requestId)}`, {
+        cache: "no-store",
+        signal,
+      });
+      if (res.status === 404) {
+        notFoundRetries += 1;
+        if (notFoundRetries >= 2) {
+          throw new Error(
+            "Connection dropped before your photos finished uploading. Tap Analyze with AI to retry."
+          );
+        }
+        await waitMs(1500, signal);
+        continue;
+      }
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.error || `Request failed (${res.status}).`);
+      }
+      if (data?.status === "done" && data.result) {
+        return data.result as AnalyzePayload;
+      }
+      if (data?.status === "error") {
+        throw new Error(data.error || "Gemini couldn't analyze this meal. Try again, or log it manually.");
+      }
+    } catch (err) {
+      if (signal.aborted) throw err;
+      // Only rethrow explicit server/application errors; transient network hiccups retry while visible.
+      if (
+        err instanceof Error &&
+        (err.message.includes("uploading") ||
+          err.message.includes("Gemini") ||
+          err.message.includes("Request failed"))
+      ) {
+        throw err;
+      }
+    }
+
+    await waitMs(1200, signal);
+  }
+
+  throw new Error("Couldn't reach the server to finish analysis. Please try again.");
+}
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: "photo", label: "Photo / Label" },
@@ -204,7 +341,9 @@ function CaptureContent({
   const [draft, setDraft] = useState<Draft | null>(null);
   const [manualDraft, setManualDraft] = useState<Draft>(blankManualDraft);
   const [busy, setBusy] = useState<"analyze" | "refine" | "save" | null>(null);
+  const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const pollAbortRef = useRef<AbortController | null>(null);
 
   const [photos, setPhotos] = useState<AttachedPhoto[]>([]);
   const photosRef = useRef<AttachedPhoto[]>([]);
@@ -216,9 +355,66 @@ function CaptureContent({
 
   useEffect(() => {
     return () => {
+      pollAbortRef.current?.abort();
       for (const p of photosRef.current) URL.revokeObjectURL(p.url);
     };
   }, []);
+
+  const applyAnalysisResult = useCallback(
+    (result: AnalyzePayload, meta: { inputMode: MealInputMode; note: string }) => {
+      clearPendingAnalysis();
+      const returnedPaths =
+        result.imagePaths && result.imagePaths.length > 0
+          ? result.imagePaths
+          : result.imagePath
+            ? [result.imagePath]
+            : [];
+      setDraft({
+        title: result.draft.mealTitle,
+        items: result.draft.items.map((i) => ({ ...i, key: generateId("row") })),
+        assumptions: result.draft.assumptions,
+        clarifyingQuestion: result.draft.clarifyingQuestion,
+        confidence: result.draft.overallConfidence,
+        sanityWarning: result.sanityWarning,
+        model: result.model,
+        imagePath: returnedPaths[0] ?? null,
+        imagePaths: returnedPaths,
+        inputMode: meta.inputMode,
+        note: meta.note,
+      });
+    },
+    []
+  );
+
+  // If Safari reloaded or the user reopened the modal while an AI analysis was in flight, recover it.
+  useEffect(() => {
+    const pending = loadPendingAnalysis();
+    if (!pending) return;
+    const controller = new AbortController();
+    pollAbortRef.current = controller;
+    setLocalDate(pending.localDate);
+    setMealType(pending.mealType);
+    setBusy("analyze");
+    setBusyMessage("Resuming your AI meal analysis…");
+    setError(null);
+
+    pollAnalysisJob(pending.requestId, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        applyAnalysisResult(result, { inputMode: pending.inputMode, note: pending.note });
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        clearPendingAnalysis();
+        setError(errorMessage(err));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setBusy(null);
+          setBusyMessage(null);
+        }
+      });
+  }, [applyAnalysisResult]);
 
   const addPhotos = useCallback((files: FileList | File[]) => {
     setError(null);
@@ -287,7 +483,9 @@ function CaptureContent({
       const inputMode: MealInputMode =
         source === "photo" ? (isLabel ? "label_photo" : "photo") : usedVoice ? "voice" : "text";
       const note = (source === "photo" ? photoNote : text).trim();
+      const requestId = generateId("anl");
       const form = new FormData();
+      form.set("requestId", requestId);
       form.set("inputMode", inputMode);
       if (source === "photo") {
         if (photos.length === 0) return;
@@ -299,28 +497,59 @@ function CaptureContent({
       } else {
         form.set("text", note);
       }
-      const result = await requestJson<
-        MealAnalysisResponse & { imagePath: string | null; imagePaths?: string[] }
-      >("/api/meals/analyze", { method: "POST", body: form });
-      const returnedPaths =
-        result.imagePaths && result.imagePaths.length > 0
-          ? result.imagePaths
-          : result.imagePath
-            ? [result.imagePath]
-            : [];
-      setDraft({
-        title: result.draft.mealTitle,
-        items: result.draft.items.map((i) => ({ ...i, key: generateId("row") })),
-        assumptions: result.draft.assumptions,
-        clarifyingQuestion: result.draft.clarifyingQuestion,
-        confidence: result.draft.overallConfidence,
-        sanityWarning: result.sanityWarning,
-        model: result.model,
-        imagePath: returnedPaths[0] ?? null,
-        imagePaths: returnedPaths,
+
+      savePendingAnalysis({
+        requestId,
         inputMode,
         note,
+        localDate,
+        mealType,
+        startedAt: Date.now(),
       });
+
+      let res: Response | null = null;
+      let networkInterrupted = false;
+      try {
+        res = await fetch("/api/meals/analyze", { method: "POST", body: form });
+      } catch {
+        // iOS Safari aborts in-flight fetches when switching apps or locking the screen;
+        // the server finishes the job under `requestId` so we recover it once back.
+        networkInterrupted = true;
+      }
+
+      if (res) {
+        const data = await res.json().catch(() => null);
+        if (res.ok && data) {
+          applyAnalysisResult(data as AnalyzePayload, { inputMode, note });
+          return;
+        }
+        // Only fall back to polling on gateway/proxy timeout without a JSON error from Next.js.
+        if (data?.error || (res.status < 500 && res.status !== 408)) {
+          clearPendingAnalysis();
+          throw new Error(data?.error || `Request failed (${res.status}).`);
+        }
+        networkInterrupted = true;
+      }
+
+      if (networkInterrupted) {
+        const controller = new AbortController();
+        pollAbortRef.current?.abort();
+        pollAbortRef.current = controller;
+        setBusyMessage("Reconnecting to your AI analysis…");
+        try {
+          const recovered = await pollAnalysisJob(requestId, controller.signal);
+          if (!controller.signal.aborted) {
+            applyAnalysisResult(recovered, { inputMode, note });
+          }
+        } catch (err) {
+          if (!controller.signal.aborted) {
+            clearPendingAnalysis();
+            throw err;
+          }
+        } finally {
+          setBusyMessage(null);
+        }
+      }
     });
 
   const refine = async (correctionText: string): Promise<boolean> => {
@@ -398,6 +627,11 @@ function CaptureContent({
   };
 
   if (draft) {
+    const previewUrls =
+      photos.length > 0 && photos.length === draft.imagePaths.length
+        ? photos.map((p) => p.url)
+        : draft.imagePaths.map((p) => `/api/media/${p}`);
+
     return (
       <div className="space-y-4">
         <div className="space-y-2.5">
@@ -408,9 +642,9 @@ function CaptureContent({
                   <span className="capitalize">{draft.confidence}</span> confidence
                 </Badge>
               )}
-              {photos.length > 1 && draft.imagePaths.length > 1 && (
+              {previewUrls.length > 1 && (
                 <span className="text-xs tabular-nums text-zinc-400">
-                  {photos.length} photos
+                  {previewUrls.length} photos
                 </span>
               )}
             </div>
@@ -420,6 +654,7 @@ function CaptureContent({
               className="shrink-0"
               disabled={busy !== null}
               onClick={() => {
+                clearPendingAnalysis();
                 setDraft(null);
                 setError(null);
               }}
@@ -428,12 +663,12 @@ function CaptureContent({
             </Button>
           </div>
 
-          {photos.length > 0 && draft.imagePaths.length > 0 && (
+          {previewUrls.length > 0 && (
             <div className="flex gap-2 overflow-x-auto pb-1">
-              {photos.map((p, idx) => (
+              {previewUrls.map((src, idx) => (
                 <img
-                  key={p.id}
-                  src={p.url}
+                  key={`${src}-${idx}`}
+                  src={src}
                   alt={`Meal photo ${idx + 1}`}
                   className="h-16 w-16 sm:h-20 sm:w-20 shrink-0 rounded-xl object-cover border border-zinc-800"
                 />
@@ -502,6 +737,7 @@ function CaptureContent({
           note={photoNote}
           onNoteChange={setPhotoNote}
           analyzing={busy === "analyze"}
+          analyzingLabel={busyMessage}
           onAnalyze={() => analyze("photo")}
           errorBanner={errorBanner}
         />
@@ -515,6 +751,7 @@ function CaptureContent({
           }}
           onVoiceUsed={() => setUsedVoice(true)}
           analyzing={busy === "analyze"}
+          analyzingLabel={busyMessage}
           onAnalyze={() => analyze("text")}
           errorBanner={errorBanner}
         />
@@ -541,17 +778,19 @@ function CaptureContent({
 
 function AnalyzeButton({
   analyzing,
+  analyzingLabel,
   disabled,
   onClick,
 }: {
   analyzing: boolean;
+  analyzingLabel?: string | null;
   disabled: boolean;
   onClick: () => void;
 }) {
   return (
     <Button size="lg" className="w-full" disabled={disabled || analyzing} onClick={onClick}>
       {analyzing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-      {analyzing ? "Analyzing…" : "Analyze with AI"}
+      {analyzing ? analyzingLabel || "Analyzing…" : "Analyze with AI"}
     </Button>
   );
 }
@@ -566,6 +805,7 @@ function PhotoTab({
   note,
   onNoteChange,
   analyzing,
+  analyzingLabel,
   onAnalyze,
   errorBanner,
 }: {
@@ -578,6 +818,7 @@ function PhotoTab({
   note: string;
   onNoteChange: (value: string) => void;
   analyzing: boolean;
+  analyzingLabel?: string | null;
   onAnalyze: () => void;
   errorBanner: React.ReactNode;
 }) {
@@ -766,7 +1007,12 @@ function PhotoTab({
         }
       />
       {errorBanner}
-      <AnalyzeButton analyzing={analyzing} disabled={photos.length === 0} onClick={onAnalyze} />
+      <AnalyzeButton
+        analyzing={analyzing}
+        analyzingLabel={analyzingLabel}
+        disabled={photos.length === 0}
+        onClick={onAnalyze}
+      />
     </div>
   );
 }
@@ -796,6 +1042,7 @@ function TextTab({
   onTextChange,
   onVoiceUsed,
   analyzing,
+  analyzingLabel,
   onAnalyze,
   errorBanner,
 }: {
@@ -803,6 +1050,7 @@ function TextTab({
   onTextChange: (value: string) => void;
   onVoiceUsed: () => void;
   analyzing: boolean;
+  analyzingLabel?: string | null;
   onAnalyze: () => void;
   errorBanner: React.ReactNode;
 }) {
@@ -882,6 +1130,7 @@ function TextTab({
       {errorBanner}
       <AnalyzeButton
         analyzing={analyzing}
+        analyzingLabel={analyzingLabel}
         disabled={!text.trim() || listening}
         onClick={onAnalyze}
       />

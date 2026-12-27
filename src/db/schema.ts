@@ -349,6 +349,15 @@ export const supplementLogs = sqliteTable(
   ]
 );
 
+export const mealAnalysisJobs = sqliteTable("meal_analysis_jobs", {
+  id: text("id").primaryKey(),
+  status: text("status").notNull().default("pending"), // 'pending' | 'done' | 'error'
+  resultJson: text("result_json"),
+  errorMessage: text("error_message"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export const aiCoachMessages = sqliteTable(
   "ai_coach_messages",
   {
@@ -382,4 +391,5 @@ export type WaterLog = typeof waterLogs.$inferSelect;
 export type Supplement = typeof supplements.$inferSelect;
 export type SupplementLog = typeof supplementLogs.$inferSelect;
 export type DailySummary = typeof dailySummaries.$inferSelect;
+export type MealAnalysisJob = typeof mealAnalysisJobs.$inferSelect;
 export type AiCoachMessage = typeof aiCoachMessages.$inferSelect;
