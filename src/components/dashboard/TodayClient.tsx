@@ -48,7 +48,7 @@ import {
 const SETUP_DISMISSED_KEY = "swole:setup-callout-dismissed";
 const COLLAPSED_SECTIONS_KEY = "swole:today-collapsed";
 
-type TodaySectionId = "macros" | "feed" | "hydration" | "supplements" | "lifting" | "scale";
+type TodaySectionId = "macros" | "meals" | "workouts" | "hydration" | "supplements" | "lifting" | "scale";
 type CollapsedState = Partial<Record<TodaySectionId, boolean>>;
 
 function useCollapsedSections() {
@@ -264,13 +264,19 @@ export function TodayClient() {
             onToggle={() => toggle("macros")}
             onSnap={() => openCapture("meal", data.localDate)}
           />
-          <Feed
+          <MealsSection
             data={data}
             isToday={isToday}
-            collapsed={Boolean(collapsed.feed)}
-            onToggle={() => toggle("feed")}
+            collapsed={Boolean(collapsed.meals)}
+            onToggle={() => toggle("meals")}
             onChanged={notifyDataChanged}
             onSnap={() => openCapture("meal", data.localDate)}
+          />
+          <WorkoutsSection
+            data={data}
+            isToday={isToday}
+            collapsed={Boolean(collapsed.workouts)}
+            onToggle={() => toggle("workouts")}
           />
         </div>
         <div className="space-y-4 sm:space-y-5 lg:col-span-5">
@@ -1124,7 +1130,7 @@ function Stat({
   );
 }
 
-function Feed({
+function MealsSection({
   data,
   isToday,
   collapsed,
@@ -1139,15 +1145,11 @@ function Feed({
   onChanged: () => void;
   onSnap: () => void;
 }) {
-  const { meals } = data.nutrition;
-  const { todayWorkouts } = data.lifting;
-  const units = data.settings.unitSystem;
-  const summaryParts: string[] = [];
-  if (meals.length > 0) summaryParts.push(`${meals.length} ${meals.length === 1 ? "meal" : "meals"}`);
-  if (todayWorkouts.length > 0) {
-    summaryParts.push(`${todayWorkouts.length} ${todayWorkouts.length === 1 ? "workout" : "workouts"}`);
-  }
-  const summaryText = summaryParts.length > 0 ? summaryParts.join(" · ") : "None yet";
+  const { meals, calories } = data.nutrition;
+  const summaryText =
+    meals.length > 0
+      ? `${meals.length} ${meals.length === 1 ? "meal" : "meals"} · ${calories.toLocaleString()} kcal`
+      : "None yet";
 
   return (
     <section className="space-y-3">
@@ -1164,65 +1166,135 @@ function Feed({
               collapsed && "-rotate-90"
             )}
           />
-          {isToday ? "Today's meals and workouts" : "Meals and workouts"}
+          <Utensils className="h-4 w-4 text-emerald-400" />
+          {isToday ? "Today's meals" : "Meals"}
         </span>
         <span className="text-xs font-medium tabular-nums text-zinc-400">{summaryText}</span>
       </button>
       {!collapsed && (
         <>
-          {meals.length === 0 && todayWorkouts.length === 0 && (
-            <Card className="flex flex-col items-center py-8 text-center">
-              <Utensils className="h-6 w-6 text-zinc-500" />
-              <p className="mt-3 text-sm text-zinc-300">
-                {isToday ? "Nothing logged yet today." : "Nothing was logged this day."}
+          {meals.length === 0 ? (
+            <Card className="flex flex-col items-center py-6 text-center">
+              <Utensils className="h-5 w-5 text-zinc-500" />
+              <p className="mt-2.5 text-sm text-zinc-300">
+                {isToday ? "No meals logged yet today." : "No meals were logged this day."}
               </p>
               {isToday && (
-                <Button variant="secondary" className="mt-4" onClick={onSnap}>
+                <Button variant="secondary" size="sm" className="mt-3.5" onClick={onSnap}>
                   Log your first meal
                 </Button>
               )}
             </Card>
+          ) : (
+            meals.map((meal) => <MealCard key={meal.id} meal={meal} onChanged={onChanged} />)
           )}
-          {meals.map((meal) => (
-            <MealCard key={meal.id} meal={meal} onChanged={onChanged} />
-          ))}
-          {todayWorkouts.map((workout) => (
-            <Card key={workout.id} className="p-3.5 sm:p-4">
-              <div className="flex items-start gap-3">
-                <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-violet-500/15">
-                  <Dumbbell className="h-6 w-6 text-violet-400" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-semibold">{workout.name}</span>
-                    <Badge variant="violet">Workout</Badge>
-                    {workout.exercises.some((e) => e.pr) && (
-                      <Badge variant="amber">
-                        <Trophy className="h-3 w-3" /> PR
-                      </Badge>
-                    )}
-                  </div>
-                  <p className="mt-1 text-xs tabular-nums text-zinc-400">
-                    {workout.exercises.reduce((sum, e) => sum + e.sets, 0)} sets,{" "}
-                    {(displayWeightNumber(workout.totalVolumeKg, units, 0) ?? 0).toLocaleString()}{" "}
-                    {units === "metric" ? "kg" : "lb"} volume
-                  </p>
-                  <ul className="mt-2 space-y-1">
-                    {workout.exercises.map((e) => (
-                      <li key={e.exercise} className="flex justify-between gap-3 text-sm">
-                        <span className="truncate text-zinc-300">{e.exercise}</span>
-                        <span className="shrink-0 tabular-nums text-zinc-400">
-                          {e.topWeightKg > 0 ? `${formatWeight(e.topWeightKg, units)} × ` : ""}
-                          {e.topReps}
-                          {e.topWeightKg > 0 ? "" : " reps"}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+function WorkoutsSection({
+  data,
+  isToday,
+  collapsed,
+  onToggle,
+}: {
+  data: DashboardPayload;
+  isToday: boolean;
+  collapsed: boolean;
+  onToggle: () => void;
+}) {
+  const { todayWorkouts } = data.lifting;
+  const units = data.settings.unitSystem;
+  const totalSets = todayWorkouts.reduce(
+    (sum, w) => sum + w.exercises.reduce((s, e) => s + e.sets, 0),
+    0
+  );
+  const summaryText =
+    todayWorkouts.length > 0
+      ? `${todayWorkouts.length} ${todayWorkouts.length === 1 ? "workout" : "workouts"} · ${totalSets} sets`
+      : "None yet";
+
+  return (
+    <section className="space-y-3">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={!collapsed}
+        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-1 py-1 text-left transition hover:opacity-85"
+      >
+        <span className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
+          <ChevronDown
+            className={cn(
+              "h-4 w-4 text-zinc-400 transition-transform duration-200",
+              collapsed && "-rotate-90"
+            )}
+          />
+          <Dumbbell className="h-4 w-4 text-violet-400" />
+          {isToday ? "Today's workouts" : "Workouts"}
+        </span>
+        <span className="text-xs font-medium tabular-nums text-zinc-400">{summaryText}</span>
+      </button>
+      {!collapsed && (
+        <>
+          {todayWorkouts.length === 0 ? (
+            <Card className="flex flex-col items-center py-6 text-center">
+              <Dumbbell className="h-5 w-5 text-zinc-500" />
+              <p className="mt-2.5 text-sm text-zinc-300">
+                {isToday ? "No workouts completed yet today." : "No workouts were logged this day."}
+              </p>
+              {isToday && (
+                <Link
+                  href="/lift"
+                  className={cn(
+                    LINK_BUTTON,
+                    "mt-3.5 h-8 rounded-lg bg-zinc-800 px-3 text-xs text-zinc-100 hover:bg-zinc-700"
+                  )}
+                >
+                  Go to Lift
+                </Link>
+              )}
             </Card>
-          ))}
+          ) : (
+            todayWorkouts.map((workout) => (
+              <Card key={workout.id} className="p-3.5 sm:p-4">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-violet-500/15">
+                    <Dumbbell className="h-6 w-6 text-violet-400" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold">{workout.name}</span>
+                      <Badge variant="violet">Workout</Badge>
+                      {workout.exercises.some((e) => e.pr) && (
+                        <Badge variant="amber">
+                          <Trophy className="h-3 w-3" /> PR
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="mt-1 text-xs tabular-nums text-zinc-400">
+                      {workout.exercises.reduce((sum, e) => sum + e.sets, 0)} sets,{" "}
+                      {(displayWeightNumber(workout.totalVolumeKg, units, 0) ?? 0).toLocaleString()}{" "}
+                      {units === "metric" ? "kg" : "lb"} volume
+                    </p>
+                    <ul className="mt-2 space-y-1">
+                      {workout.exercises.map((e) => (
+                        <li key={e.exercise} className="flex justify-between gap-3 text-sm">
+                          <span className="truncate text-zinc-300">{e.exercise}</span>
+                          <span className="shrink-0 tabular-nums text-zinc-400">
+                            {e.topWeightKg > 0 ? `${formatWeight(e.topWeightKg, units)} × ` : ""}
+                            {e.topReps}
+                            {e.topWeightKg > 0 ? "" : " reps"}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              </Card>
+            ))
+          )}
         </>
       )}
     </section>
