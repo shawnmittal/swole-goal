@@ -33,8 +33,6 @@ import {
   Badge,
   Button,
   Card,
-  CardHeader,
-  CardTitle,
   ProgressBar,
 } from "@/components/ui/primitives";
 import {
@@ -48,6 +46,84 @@ import {
 } from "@/lib/utils";
 
 const SETUP_DISMISSED_KEY = "swole:setup-callout-dismissed";
+const COLLAPSED_SECTIONS_KEY = "swole:today-collapsed";
+
+type TodaySectionId = "macros" | "feed" | "hydration" | "supplements" | "lifting" | "scale";
+type CollapsedState = Partial<Record<TodaySectionId, boolean>>;
+
+function useCollapsedSections() {
+  const [collapsed, setCollapsed] = useState<CollapsedState>({});
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(COLLAPSED_SECTIONS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") setCollapsed(parsed as CollapsedState);
+      }
+    } catch {
+      // Ignore storage errors in private browsing.
+    }
+  }, []);
+
+  const toggle = useCallback((id: TodaySectionId) => {
+    setCollapsed((prev) => {
+      const next = { ...prev, [id]: !prev[id] };
+      try {
+        localStorage.setItem(COLLAPSED_SECTIONS_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors.
+      }
+      return next;
+    });
+  }, []);
+
+  return { collapsed, toggle };
+}
+
+function CollapsibleHeader({
+  title,
+  collapsed,
+  onToggle,
+  summary,
+  badge,
+  action,
+}: {
+  title: React.ReactNode;
+  collapsed: boolean;
+  onToggle: () => void;
+  summary?: React.ReactNode;
+  badge?: React.ReactNode;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div className={cn("flex items-center justify-between gap-2", !collapsed && "mb-3")}>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={!collapsed}
+        className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-lg py-0.5 text-left transition hover:opacity-85"
+      >
+        <span className="flex min-w-0 items-center gap-2 text-sm font-semibold tracking-tight text-zinc-100">
+          <ChevronDown
+            className={cn(
+              "h-4 w-4 shrink-0 text-zinc-400 transition-transform duration-200",
+              collapsed && "-rotate-90"
+            )}
+          />
+          <span className="flex min-w-0 items-center gap-2 truncate">{title}</span>
+        </span>
+        <span className="flex shrink-0 items-center gap-2">
+          {collapsed && summary && (
+            <span className="text-xs font-medium tabular-nums text-zinc-400">{summary}</span>
+          )}
+          {badge}
+        </span>
+      </button>
+      {action}
+    </div>
+  );
+}
 
 const LINK_BUTTON =
   "inline-flex h-10 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition active:scale-[0.98]";
@@ -63,6 +139,7 @@ async function errorMessage(res: Response, fallback: string): Promise<string> {
 
 export function TodayClient() {
   const { dataVersion, notifyDataChanged, openCapture } = useQuickCapture();
+  const { collapsed, toggle } = useCollapsedSections();
   // null follows "today", so an app left open overnight rolls over by itself.
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [resumeCount, setResumeCount] = useState(0);
@@ -183,11 +260,15 @@ export function TodayClient() {
           <MacroCard
             data={data}
             isToday={isToday}
+            collapsed={Boolean(collapsed.macros)}
+            onToggle={() => toggle("macros")}
             onSnap={() => openCapture("meal", data.localDate)}
           />
           <Feed
             data={data}
             isToday={isToday}
+            collapsed={Boolean(collapsed.feed)}
+            onToggle={() => toggle("feed")}
             onChanged={notifyDataChanged}
             onSnap={() => openCapture("meal", data.localDate)}
           />
@@ -195,12 +276,28 @@ export function TodayClient() {
         <div className="space-y-4 sm:space-y-5 lg:col-span-5">
           <HydrationCard
             data={data}
+            collapsed={Boolean(collapsed.hydration)}
+            onToggle={() => toggle("hydration")}
             onChanged={notifyDataChanged}
             onOpenModal={() => openCapture("water", data.localDate)}
           />
-          <SupplementsCard data={data} onChanged={notifyDataChanged} />
-          <LiftingCard data={data} />
-          <ScaleCard data={data} onSync={() => openCapture("scale")} />
+          <SupplementsCard
+            data={data}
+            collapsed={Boolean(collapsed.supplements)}
+            onToggle={() => toggle("supplements")}
+            onChanged={notifyDataChanged}
+          />
+          <LiftingCard
+            data={data}
+            collapsed={Boolean(collapsed.lifting)}
+            onToggle={() => toggle("lifting")}
+          />
+          <ScaleCard
+            data={data}
+            collapsed={Boolean(collapsed.scale)}
+            onToggle={() => toggle("scale")}
+            onSync={() => openCapture("scale")}
+          />
         </div>
       </div>
     </div>
@@ -335,16 +432,21 @@ function CalorieRing({ eaten, target }: { eaten: number; target: number }) {
 function MacroCard({
   data,
   isToday,
+  collapsed,
+  onToggle,
   onSnap,
 }: {
   data: DashboardPayload;
   isToday: boolean;
+  collapsed: boolean;
+  onToggle: () => void;
   onSnap: () => void;
 }) {
   const { nutrition: n, goal } = data;
   const calorieTarget = goal?.targetCalories ?? 2200;
   const proteinTarget = goal?.targetProteinG ?? 180;
   const proteinLeft = Math.ceil(n.remainingProteinG);
+  const remaining = calorieTarget - n.calories;
   const secondary = [
     { label: "Carbs", value: n.carbsG, target: goal?.targetCarbsG ?? 210, color: "bg-sky-400" },
     { label: "Fat", value: n.fatG, target: goal?.targetFatG ?? 70, color: "bg-amber-400" },
@@ -353,57 +455,79 @@ function MacroCard({
 
   return (
     <Card>
-      <div className="flex flex-col items-center gap-6 sm:flex-row sm:gap-7">
-        <div className="flex flex-col items-center">
-          <CalorieRing eaten={n.calories} target={calorieTarget} />
-          <p className="mt-2 text-xs tabular-nums text-zinc-400">
-            {n.calories.toLocaleString()} of {calorieTarget.toLocaleString()} kcal
-          </p>
-        </div>
-        <div className="w-full flex-1 space-y-5">
-          <div>
-            <div className="mb-2 flex items-end justify-between gap-3">
-              <div>
-                <div className="text-sm font-semibold text-zinc-100">Protein</div>
-                <div className="text-xs text-zinc-400">
-                  {proteinLeft > 0 ? `${proteinLeft} g to go` : "Target hit. Nice work."}
+      <CollapsibleHeader
+        title={
+          <>
+            <Utensils className="h-4 w-4 shrink-0 text-emerald-400" />
+            <span>Calories &amp; macros</span>
+          </>
+        }
+        collapsed={collapsed}
+        onToggle={onToggle}
+        summary={
+          <>
+            {Math.abs(remaining).toLocaleString()} {remaining < 0 ? "kcal over" : "kcal left"} ·{" "}
+            <span className="text-emerald-400">{Math.round(n.proteinG)}</span>/{proteinTarget}g P
+          </>
+        }
+      />
+      {!collapsed && (
+        <div className="flex flex-col items-center gap-6 sm:flex-row sm:gap-7">
+          <div className="flex flex-col items-center">
+            <CalorieRing eaten={n.calories} target={calorieTarget} />
+            <p className="mt-2 text-xs tabular-nums text-zinc-400">
+              {n.calories.toLocaleString()} of {calorieTarget.toLocaleString()} kcal
+            </p>
+          </div>
+          <div className="w-full flex-1 space-y-5">
+            <div>
+              <div className="mb-2 flex items-end justify-between gap-3">
+                <div>
+                  <div className="text-sm font-semibold text-zinc-100">Protein</div>
+                  <div className="text-xs text-zinc-400">
+                    {proteinLeft > 0 ? `${proteinLeft} g to go` : "Target hit. Nice work."}
+                  </div>
+                </div>
+                <div className="tabular-nums">
+                  <span className="text-2xl font-bold text-emerald-400">{Math.round(n.proteinG)}</span>
+                  <span className="text-sm text-zinc-400"> / {proteinTarget} g</span>
                 </div>
               </div>
-              <div className="tabular-nums">
-                <span className="text-2xl font-bold text-emerald-400">{Math.round(n.proteinG)}</span>
-                <span className="text-sm text-zinc-400"> / {proteinTarget} g</span>
-              </div>
+              <ProgressBar value={n.proteinG} max={proteinTarget} className="h-3.5" />
             </div>
-            <ProgressBar value={n.proteinG} max={proteinTarget} className="h-3.5" />
-          </div>
-          <div className="grid grid-cols-3 gap-4">
-            {secondary.map((m) => (
-              <div key={m.label}>
-                <div className="text-xs text-zinc-400">{m.label}</div>
-                <div className="mb-1.5 mt-0.5 text-sm font-semibold tabular-nums">
-                  {Math.round(m.value)}
-                  <span className="font-normal text-zinc-500"> / {m.target} g</span>
+            <div className="grid grid-cols-3 gap-4">
+              {secondary.map((m) => (
+                <div key={m.label}>
+                  <div className="text-xs text-zinc-400">{m.label}</div>
+                  <div className="mb-1.5 mt-0.5 text-sm font-semibold tabular-nums">
+                    {Math.round(m.value)}
+                    <span className="font-normal text-zinc-500"> / {m.target} g</span>
+                  </div>
+                  <ProgressBar value={m.value} max={m.target} colorClass={m.color} className="h-1.5" />
                 </div>
-                <ProgressBar value={m.value} max={m.target} colorClass={m.color} className="h-1.5" />
-              </div>
-            ))}
+              ))}
+            </div>
+            <Button size="lg" className="w-full" onClick={onSnap}>
+              <Camera className="h-5 w-5" />
+              {isToday ? "Snap Meal" : "Snap a meal for today"}
+            </Button>
           </div>
-          <Button size="lg" className="w-full" onClick={onSnap}>
-            <Camera className="h-5 w-5" />
-            {isToday ? "Snap Meal" : "Snap a meal for today"}
-          </Button>
         </div>
-      </div>
+      )}
     </Card>
   );
 }
 
 function HydrationCard({
   data,
+  collapsed,
+  onToggle,
   onChanged,
   onOpenModal,
 }: {
   data: DashboardPayload;
+  collapsed: boolean;
+  onToggle: () => void;
   onChanged: () => void;
   onOpenModal: () => void;
 }) {
@@ -470,84 +594,99 @@ function HydrationCard({
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Droplets className="h-4 w-4 text-sky-400" />
-          Hydration
-        </CardTitle>
-        {h.hitGoal ? (
-          <Badge variant="sky">
-            <Check className="h-3 w-3" />
-            {h.streakDays > 1 ? `Goal hit · ${h.streakDays}d` : "Goal hit"}
-          </Badge>
-        ) : h.streakDays > 0 ? (
-          <Badge variant="sky">
-            <Flame className="h-3 w-3" />
-            {h.streakDays}d streak
-          </Badge>
-        ) : (
-          <span className="text-xs tabular-nums text-zinc-400">{h.progressPct}%</span>
-        )}
-      </CardHeader>
-
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <div className="tabular-nums">
-          <span className="text-2xl font-bold tracking-tight text-sky-400">
-            {formatWater(h.totalMl, units)}
-          </span>
-          <span className="ml-1.5 text-sm text-zinc-400">/ {formatWater(h.targetMl, units)}</span>
-        </div>
-        <span className="text-xs text-zinc-400">
-          {h.hitGoal
-            ? `${h.entries.length} ${h.entries.length === 1 ? "pour" : "pours"} logged`
-            : `${formatWater(h.remainingMl, units)} to go`}
-        </span>
-      </div>
-
-      <ProgressBar
-        value={h.totalMl}
-        max={h.targetMl}
-        colorClass="bg-sky-400"
-        className="mt-2.5 h-2.5"
+      <CollapsibleHeader
+        title={
+          <>
+            <Droplets className="h-4 w-4 shrink-0 text-sky-400" />
+            <span>Hydration</span>
+          </>
+        }
+        collapsed={collapsed}
+        onToggle={onToggle}
+        summary={
+          <>
+            {formatWater(h.totalMl, units)} / {formatWater(h.targetMl, units)}
+          </>
+        }
+        badge={
+          h.hitGoal ? (
+            <Badge variant="sky">
+              <Check className="h-3 w-3" />
+              {h.streakDays > 1 ? `Goal hit · ${h.streakDays}d` : "Goal hit"}
+            </Badge>
+          ) : h.streakDays > 0 ? (
+            <Badge variant="sky">
+              <Flame className="h-3 w-3" />
+              {h.streakDays}d streak
+            </Badge>
+          ) : !collapsed ? (
+            <span className="text-xs tabular-nums text-zinc-400">{h.progressPct}%</span>
+          ) : undefined
+        }
       />
 
-      <div className="mt-3.5 grid grid-cols-4 gap-2">
-        {quickAmounts.map((q) => (
-          <button
-            key={q.label}
-            type="button"
-            disabled={busy}
-            onClick={() => quickAdd(q.ml)}
-            className="h-9 rounded-xl border border-zinc-800 bg-zinc-950/60 text-xs font-semibold tabular-nums text-zinc-200 transition hover:border-sky-500/50 hover:bg-sky-500/10 hover:text-sky-300 active:scale-[0.97] disabled:opacity-50 cursor-pointer"
-          >
-            {q.label}
-          </button>
-        ))}
-      </div>
+      {!collapsed && (
+        <>
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div className="tabular-nums">
+              <span className="text-2xl font-bold tracking-tight text-sky-400">
+                {formatWater(h.totalMl, units)}
+              </span>
+              <span className="ml-1.5 text-sm text-zinc-400">/ {formatWater(h.targetMl, units)}</span>
+            </div>
+            <span className="text-xs text-zinc-400">
+              {h.hitGoal
+                ? `${h.entries.length} ${h.entries.length === 1 ? "pour" : "pours"} logged`
+                : `${formatWater(h.remainingMl, units)} to go`}
+            </span>
+          </div>
 
-      <div className="mt-2.5 flex items-center gap-2">
-        <Button variant="outline" size="sm" className="flex-1" onClick={onOpenModal}>
-          <Plus className="h-3.5 w-3.5" />
-          Custom / Log ({h.entries.length})
-        </Button>
-        {lastEntry && (
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={busy}
-            onClick={undoLast}
-            title={`Undo ${formatWater(lastEntry.amountMl, units)}`}
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            Undo
-          </Button>
-        )}
-      </div>
+          <ProgressBar
+            value={h.totalMl}
+            max={h.targetMl}
+            colorClass="bg-sky-400"
+            className="mt-2.5 h-2.5"
+          />
 
-      {error && (
-        <p role="alert" className="mt-2 text-xs text-rose-400">
-          {error}
-        </p>
+          <div className="mt-3.5 grid grid-cols-4 gap-2">
+            {quickAmounts.map((q) => (
+              <button
+                key={q.label}
+                type="button"
+                disabled={busy}
+                onClick={() => quickAdd(q.ml)}
+                className="h-9 rounded-xl border border-zinc-800 bg-zinc-950/60 text-xs font-semibold tabular-nums text-zinc-200 transition hover:border-sky-500/50 hover:bg-sky-500/10 hover:text-sky-300 active:scale-[0.97] disabled:opacity-50 cursor-pointer"
+              >
+                {q.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="mt-2.5 flex items-center gap-2">
+            <Button variant="outline" size="sm" className="flex-1" onClick={onOpenModal}>
+              <Plus className="h-3.5 w-3.5" />
+              Custom / Log ({h.entries.length})
+            </Button>
+            {lastEntry && (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={undoLast}
+                title={`Undo ${formatWater(lastEntry.amountMl, units)}`}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Undo
+              </Button>
+            )}
+          </div>
+
+          {error && (
+            <p role="alert" className="mt-2 text-xs text-rose-400">
+              {error}
+            </p>
+          )}
+        </>
       )}
     </Card>
   );
@@ -555,9 +694,13 @@ function HydrationCard({
 
 function SupplementsCard({
   data,
+  collapsed,
+  onToggle,
   onChanged,
 }: {
   data: DashboardPayload;
+  collapsed: boolean;
+  onToggle: () => void;
   onChanged: () => void;
 }) {
   const s = data.supplements;
@@ -633,14 +776,18 @@ function SupplementsCard({
   return (
     <>
       <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Pill className="h-4 w-4 text-emerald-400" />
-            Supplements
-          </CardTitle>
-          <div className="flex items-center gap-2">
-            {s.totalCount > 0 &&
-              (s.allTaken ? (
+        <CollapsibleHeader
+          title={
+            <>
+              <Pill className="h-4 w-4 shrink-0 text-emerald-400" />
+              <span>Supplements</span>
+            </>
+          }
+          collapsed={collapsed}
+          onToggle={onToggle}
+          badge={
+            s.totalCount > 0 ? (
+              s.allTaken ? (
                 <Badge variant="emerald">
                   <Check className="h-3 w-3" />
                   {s.streakDays > 1 ? `All taken · ${s.streakDays}d` : "All taken"}
@@ -650,7 +797,12 @@ function SupplementsCard({
                   {s.takenCount}/{s.totalCount}
                   {s.streakDays > 0 ? ` · ${s.streakDays}d` : ""}
                 </span>
-              ))}
+              )
+            ) : collapsed ? (
+              <span className="text-xs text-zinc-500">Not set</span>
+            ) : undefined
+          }
+          action={
             <button
               type="button"
               onClick={() => setManageOpen(true)}
@@ -659,100 +811,104 @@ function SupplementsCard({
             >
               <Settings2 className="h-4 w-4" />
             </button>
-          </div>
-        </CardHeader>
+          }
+        />
 
-        {s.totalCount === 0 ? (
-          <div className="space-y-3">
-            <p className="text-xs text-zinc-400">
-              Tap to build your daily stack (1-tap check-offs each day):
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {SUPPLEMENT_PRESETS.slice(0, 4).map((p) => (
-                <button
-                  key={p.name}
-                  type="button"
-                  disabled={busyId !== null}
-                  onClick={() => quickAddPreset(p)}
-                  className="inline-flex items-center gap-1 rounded-full border border-zinc-800 bg-zinc-950/60 px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-emerald-500/50 hover:bg-emerald-500/10 hover:text-emerald-300 disabled:opacity-50 cursor-pointer"
-                >
-                  <Plus className="h-3 w-3" />
-                  {p.name.replace(" Monohydrate", "").replace(" Fish Oil", "")}
-                  <span className="text-zinc-500">{p.dosage}</span>
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => setManageOpen(true)}
-                className="inline-flex items-center gap-1 rounded-full border border-dashed border-zinc-700 px-2.5 py-1.5 text-xs font-medium text-zinc-400 hover:border-zinc-500 hover:text-zinc-200 transition cursor-pointer"
-              >
-                + Custom
-              </button>
-            </div>
-          </div>
-        ) : (
+        {!collapsed && (
           <>
-            <div className="space-y-1.5">
-              {s.items.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  disabled={busyId !== null}
-                  onClick={() => toggleItem(item.id, !item.taken)}
-                  aria-pressed={item.taken}
-                  className={cn(
-                    "flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-sm transition active:scale-[0.99] disabled:opacity-60 cursor-pointer",
-                    item.taken
-                      ? "border-emerald-500/40 bg-emerald-500/10 text-zinc-100"
-                      : "border-zinc-800 bg-zinc-950/60 text-zinc-300 hover:border-zinc-700"
-                  )}
-                >
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    <span
+            {s.totalCount === 0 ? (
+              <div className="space-y-3">
+                <p className="text-xs text-zinc-400">
+                  Tap to build your daily stack (1-tap check-offs each day):
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {SUPPLEMENT_PRESETS.slice(0, 4).map((p) => (
+                    <button
+                      key={p.name}
+                      type="button"
+                      disabled={busyId !== null}
+                      onClick={() => quickAddPreset(p)}
+                      className="inline-flex items-center gap-1 rounded-full border border-zinc-800 bg-zinc-950/60 px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-emerald-500/50 hover:bg-emerald-500/10 hover:text-emerald-300 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Plus className="h-3 w-3" />
+                      {p.name.replace(" Monohydrate", "").replace(" Fish Oil", "")}
+                      <span className="text-zinc-500">{p.dosage}</span>
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setManageOpen(true)}
+                    className="inline-flex items-center gap-1 rounded-full border border-dashed border-zinc-700 px-2.5 py-1.5 text-xs font-medium text-zinc-400 hover:border-zinc-500 hover:text-zinc-200 transition cursor-pointer"
+                  >
+                    + Custom
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="space-y-1.5">
+                  {s.items.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      disabled={busyId !== null}
+                      onClick={() => toggleItem(item.id, !item.taken)}
+                      aria-pressed={item.taken}
                       className={cn(
-                        "flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition",
+                        "flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-sm transition active:scale-[0.99] disabled:opacity-60 cursor-pointer",
                         item.taken
-                          ? "border-emerald-500 bg-emerald-500 text-zinc-950"
-                          : "border-zinc-700 bg-zinc-900"
+                          ? "border-emerald-500/40 bg-emerald-500/10 text-zinc-100"
+                          : "border-zinc-800 bg-zinc-950/60 text-zinc-300 hover:border-zinc-700"
                       )}
                     >
-                      {item.taken && <Check className="h-3.5 w-3.5 stroke-[3]" />}
-                    </span>
-                    <span className={cn("truncate font-medium", item.taken && "text-zinc-100")}>
-                      {item.name}
-                    </span>
-                    {item.dosage && (
-                      <span className="shrink-0 text-xs text-zinc-400">{item.dosage}</span>
-                    )}
-                  </span>
-                  {showTimingTag && item.timing !== "anytime" && (
-                    <span className="shrink-0 text-[11px] text-zinc-500">
-                      {TIMING_LABELS[item.timing]}
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className={cn(
+                            "flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition",
+                            item.taken
+                              ? "border-emerald-500 bg-emerald-500 text-zinc-950"
+                              : "border-zinc-700 bg-zinc-900"
+                          )}
+                        >
+                          {item.taken && <Check className="h-3.5 w-3.5 stroke-[3]" />}
+                        </span>
+                        <span className={cn("truncate font-medium", item.taken && "text-zinc-100")}>
+                          {item.name}
+                        </span>
+                        {item.dosage && (
+                          <span className="shrink-0 text-xs text-zinc-400">{item.dosage}</span>
+                        )}
+                      </span>
+                      {showTimingTag && item.timing !== "anytime" && (
+                        <span className="shrink-0 text-[11px] text-zinc-500">
+                          {TIMING_LABELS[item.timing]}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
 
-            {!s.allTaken && s.totalCount > 1 && (
-              <Button
-                variant="secondary"
-                size="sm"
-                className="mt-3 w-full"
-                disabled={busyId !== null}
-                onClick={takeAll}
-              >
-                <Check className="h-3.5 w-3.5" />
-                {busyId === "__all__" ? "Saving…" : "Mark all taken"}
-              </Button>
+                {!s.allTaken && s.totalCount > 1 && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="mt-3 w-full"
+                    disabled={busyId !== null}
+                    onClick={takeAll}
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    {busyId === "__all__" ? "Saving…" : "Mark all taken"}
+                  </Button>
+                )}
+              </>
+            )}
+
+            {error && (
+              <p role="alert" className="mt-2 text-xs text-rose-400">
+                {error}
+              </p>
             )}
           </>
-        )}
-
-        {error && (
-          <p role="alert" className="mt-2 text-xs text-rose-400">
-            {error}
-          </p>
         )}
       </Card>
 
@@ -761,91 +917,126 @@ function SupplementsCard({
   );
 }
 
-function LiftingCard({ data }: { data: DashboardPayload }) {
+function LiftingCard({
+  data,
+  collapsed,
+  onToggle,
+}: {
+  data: DashboardPayload;
+  collapsed: boolean;
+  onToggle: () => void;
+}) {
   const { activeProgram, upNextTemplate, completedThisWeek, activeUnfinishedWorkout } = data.lifting;
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Dumbbell className="h-4 w-4 text-violet-400" />
-          {activeProgram ? "Up next" : "Lifting"}
-        </CardTitle>
-        {activeProgram && (
-          <Badge variant="violet">
-            Week {activeProgram.currentWeek} of {activeProgram.durationWeeks}
-          </Badge>
-        )}
-      </CardHeader>
+      <CollapsibleHeader
+        title={
+          <>
+            <Dumbbell className="h-4 w-4 shrink-0 text-violet-400" />
+            <span>{activeProgram ? "Up next" : "Lifting"}</span>
+          </>
+        }
+        collapsed={collapsed}
+        onToggle={onToggle}
+        summary={
+          activeUnfinishedWorkout
+            ? `In progress · ${activeUnfinishedWorkout.name}`
+            : activeProgram
+              ? `${upNextTemplate?.name ?? activeProgram.name} · ${completedThisWeek}/${activeProgram.daysPerWeek}`
+              : `${completedThisWeek} this week`
+        }
+        badge={
+          !collapsed && activeProgram ? (
+            <Badge variant="violet">
+              Week {activeProgram.currentWeek} of {activeProgram.durationWeeks}
+            </Badge>
+          ) : undefined
+        }
+      />
 
-      {activeUnfinishedWorkout && (
-        <Link
-          href="/lift"
-          className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-3 hover:bg-amber-500/15"
-        >
-          <div className="min-w-0">
-            <div className="text-xs text-amber-300">Workout in progress</div>
-            <div className="truncate text-sm font-semibold">{activeUnfinishedWorkout.name}</div>
-          </div>
-          <span className="shrink-0 text-sm font-semibold text-amber-300">Resume</span>
-        </Link>
-      )}
-
-      {activeProgram ? (
+      {!collapsed && (
         <>
-          {upNextTemplate ? (
+          {activeUnfinishedWorkout && (
+            <Link
+              href="/lift"
+              className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-3 hover:bg-amber-500/15"
+            >
+              <div className="min-w-0">
+                <div className="text-xs text-amber-300">Workout in progress</div>
+                <div className="truncate text-sm font-semibold">{activeUnfinishedWorkout.name}</div>
+              </div>
+              <span className="shrink-0 text-sm font-semibold text-amber-300">Resume</span>
+            </Link>
+          )}
+
+          {activeProgram ? (
             <>
-              <div className="text-lg font-semibold leading-snug">{upNextTemplate.name}</div>
-              <p className="mt-0.5 text-sm text-zinc-400">
-                {upNextTemplate.estimatedMinutes} min, {upNextTemplate.exercises.length} exercises
-              </p>
-              {upNextTemplate.exercises.length > 0 && (
-                <p className="mt-2 line-clamp-2 text-sm text-zinc-300">
-                  {upNextTemplate.exercises.map((e) => e.name).join(", ")}
-                </p>
+              {upNextTemplate ? (
+                <>
+                  <div className="text-lg font-semibold leading-snug">{upNextTemplate.name}</div>
+                  <p className="mt-0.5 text-sm text-zinc-400">
+                    {upNextTemplate.estimatedMinutes} min, {upNextTemplate.exercises.length} exercises
+                  </p>
+                  {upNextTemplate.exercises.length > 0 && (
+                    <p className="mt-2 line-clamp-2 text-sm text-zinc-300">
+                      {upNextTemplate.exercises.map((e) => e.name).join(", ")}
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="text-sm text-zinc-400">{activeProgram.name} has no sessions yet.</p>
+              )}
+              <div className="mt-4">
+                <div className="mb-1.5 flex justify-between gap-3 text-xs text-zinc-400">
+                  <span className="truncate">{activeProgram.name}</span>
+                  <span className="shrink-0 tabular-nums">
+                    {completedThisWeek}/{activeProgram.daysPerWeek} this week
+                  </span>
+                </div>
+                <ProgressBar
+                  value={completedThisWeek}
+                  max={activeProgram.daysPerWeek}
+                  colorClass="bg-violet-500"
+                />
+              </div>
+              {!activeUnfinishedWorkout && (
+                <Link href="/lift" className={cn(LINK_PRIMARY, "mt-4 w-full")}>
+                  <Play className="h-4 w-4" />
+                  Go to workout
+                </Link>
               )}
             </>
           ) : (
-            <p className="text-sm text-zinc-400">{activeProgram.name} has no sessions yet.</p>
+            <>
+              <p className="text-sm text-zinc-400">
+                Tell Gemini your goal, schedule and equipment, and get a full progressive program.
+                {completedThisWeek > 0 &&
+                  ` You've finished ${completedThisWeek} ${completedThisWeek === 1 ? "workout" : "workouts"} this week.`}
+              </p>
+              <Link href="/plans" className={cn(LINK_PRIMARY, "mt-4 w-full")}>
+                <Sparkles className="h-4 w-4" />
+                Build My AI Lifting Plan with Gemini
+              </Link>
+            </>
           )}
-          <div className="mt-4">
-            <div className="mb-1.5 flex justify-between gap-3 text-xs text-zinc-400">
-              <span className="truncate">{activeProgram.name}</span>
-              <span className="shrink-0 tabular-nums">
-                {completedThisWeek}/{activeProgram.daysPerWeek} this week
-              </span>
-            </div>
-            <ProgressBar
-              value={completedThisWeek}
-              max={activeProgram.daysPerWeek}
-              colorClass="bg-violet-500"
-            />
-          </div>
-          {!activeUnfinishedWorkout && (
-            <Link href="/lift" className={cn(LINK_PRIMARY, "mt-4 w-full")}>
-              <Play className="h-4 w-4" />
-              Go to workout
-            </Link>
-          )}
-        </>
-      ) : (
-        <>
-          <p className="text-sm text-zinc-400">
-            Tell Gemini your goal, schedule and equipment, and get a full progressive program.
-            {completedThisWeek > 0 &&
-              ` You've finished ${completedThisWeek} ${completedThisWeek === 1 ? "workout" : "workouts"} this week.`}
-          </p>
-          <Link href="/plans" className={cn(LINK_PRIMARY, "mt-4 w-full")}>
-            <Sparkles className="h-4 w-4" />
-            Build My AI Lifting Plan with Gemini
-          </Link>
         </>
       )}
     </Card>
   );
 }
 
-function ScaleCard({ data, onSync }: { data: DashboardPayload; onSync: () => void }) {
+function ScaleCard({
+  data,
+  collapsed,
+  onToggle,
+  onSync,
+}: {
+  data: DashboardPayload;
+  collapsed: boolean;
+  onToggle: () => void;
+  onSync: () => void;
+}) {
   const { latestMeasurement: m, trendWeightKg, weightDelta7dKg } = data.bodyComp;
   const units = data.settings.unitSystem;
   const delta = displayWeightNumber(weightDelta7dKg, units);
@@ -854,42 +1045,59 @@ function ScaleCard({ data, onSync }: { data: DashboardPayload; onSync: () => voi
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Scale className="h-4 w-4 text-sky-400" />
-          GE scale
-        </CardTitle>
-        {m && <span className="text-xs text-zinc-400">{formatShortDate(m.localDate)}</span>}
-      </CardHeader>
-      {m ? (
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-4">
-          <Stat label="Weight" value={formatWeight(m.weightKg, units)} large />
-          <Stat
-            label="Trend weight"
-            value={formatWeight(trendWeightKg, units)}
-            note={
-              delta == null
-                ? undefined
-                : `${delta > 0 ? "+" : ""}${delta} ${units === "metric" ? "kg" : "lb"} in 7 days`
-            }
-            large
-          />
-          <Stat label="Body fat" value={m.bodyFatPct != null ? `${m.bodyFatPct.toFixed(1)}%` : "—"} />
-          <Stat label="Lean mass" value={formatWeight(leanKg, units)} />
-        </dl>
-      ) : (
-        <p className="text-sm text-zinc-400">
-          No weigh-ins yet. Upload a Fit Profile screenshot, or{" "}
-          <Link href="/settings#ge-scale" className="text-emerald-400 hover:underline">
-            set up automatic sync
-          </Link>
-          .
-        </p>
+      <CollapsibleHeader
+        title={
+          <>
+            <Scale className="h-4 w-4 shrink-0 text-sky-400" />
+            <span>GE scale</span>
+          </>
+        }
+        collapsed={collapsed}
+        onToggle={onToggle}
+        summary={
+          m
+            ? `${formatWeight(m.weightKg, units)} · Trend ${formatWeight(trendWeightKg, units)}`
+            : "No weigh-ins"
+        }
+        badge={
+          !collapsed && m ? (
+            <span className="text-xs text-zinc-400">{formatShortDate(m.localDate)}</span>
+          ) : undefined
+        }
+      />
+      {!collapsed && (
+        <>
+          {m ? (
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-4">
+              <Stat label="Weight" value={formatWeight(m.weightKg, units)} large />
+              <Stat
+                label="Trend weight"
+                value={formatWeight(trendWeightKg, units)}
+                note={
+                  delta == null
+                    ? undefined
+                    : `${delta > 0 ? "+" : ""}${delta} ${units === "metric" ? "kg" : "lb"} in 7 days`
+                }
+                large
+              />
+              <Stat label="Body fat" value={m.bodyFatPct != null ? `${m.bodyFatPct.toFixed(1)}%` : "—"} />
+              <Stat label="Lean mass" value={formatWeight(leanKg, units)} />
+            </dl>
+          ) : (
+            <p className="text-sm text-zinc-400">
+              No weigh-ins yet. Upload a Fit Profile screenshot, or{" "}
+              <Link href="/settings#ge-scale" className="text-emerald-400 hover:underline">
+                set up automatic sync
+              </Link>
+              .
+            </p>
+          )}
+          <Button variant="secondary" className="mt-4 w-full" onClick={onSync}>
+            <Camera className="h-4 w-4" />
+            Sync Screenshot / Log
+          </Button>
+        </>
       )}
-      <Button variant="secondary" className="mt-4 w-full" onClick={onSync}>
-        <Camera className="h-4 w-4" />
-        Sync Screenshot / Log
-      </Button>
     </Card>
   );
 }
@@ -919,76 +1127,104 @@ function Stat({
 function Feed({
   data,
   isToday,
+  collapsed,
+  onToggle,
   onChanged,
   onSnap,
 }: {
   data: DashboardPayload;
   isToday: boolean;
+  collapsed: boolean;
+  onToggle: () => void;
   onChanged: () => void;
   onSnap: () => void;
 }) {
   const { meals } = data.nutrition;
   const { todayWorkouts } = data.lifting;
   const units = data.settings.unitSystem;
+  const summaryParts: string[] = [];
+  if (meals.length > 0) summaryParts.push(`${meals.length} ${meals.length === 1 ? "meal" : "meals"}`);
+  if (todayWorkouts.length > 0) {
+    summaryParts.push(`${todayWorkouts.length} ${todayWorkouts.length === 1 ? "workout" : "workouts"}`);
+  }
+  const summaryText = summaryParts.length > 0 ? summaryParts.join(" · ") : "None yet";
 
   return (
     <section className="space-y-3">
-      <h2 className="text-sm font-semibold text-zinc-100">
-        {isToday ? "Today's meals and workouts" : "Meals and workouts"}
-      </h2>
-      {meals.length === 0 && todayWorkouts.length === 0 && (
-        <Card className="flex flex-col items-center py-8 text-center">
-          <Utensils className="h-6 w-6 text-zinc-500" />
-          <p className="mt-3 text-sm text-zinc-300">
-            {isToday ? "Nothing logged yet today." : "Nothing was logged this day."}
-          </p>
-          {isToday && (
-            <Button variant="secondary" className="mt-4" onClick={onSnap}>
-              Log your first meal
-            </Button>
-          )}
-        </Card>
-      )}
-      {meals.map((meal) => (
-        <MealCard key={meal.id} meal={meal} onChanged={onChanged} />
-      ))}
-      {todayWorkouts.map((workout) => (
-        <Card key={workout.id} className="p-3.5 sm:p-4">
-          <div className="flex items-start gap-3">
-            <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-violet-500/15">
-              <Dumbbell className="h-6 w-6 text-violet-400" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-semibold">{workout.name}</span>
-                <Badge variant="violet">Workout</Badge>
-                {workout.exercises.some((e) => e.pr) && (
-                  <Badge variant="amber">
-                    <Trophy className="h-3 w-3" /> PR
-                  </Badge>
-                )}
-              </div>
-              <p className="mt-1 text-xs tabular-nums text-zinc-400">
-                {workout.exercises.reduce((sum, e) => sum + e.sets, 0)} sets,{" "}
-                {(displayWeightNumber(workout.totalVolumeKg, units, 0) ?? 0).toLocaleString()}{" "}
-                {units === "metric" ? "kg" : "lb"} volume
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={!collapsed}
+        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-1 py-1 text-left transition hover:opacity-85"
+      >
+        <span className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
+          <ChevronDown
+            className={cn(
+              "h-4 w-4 text-zinc-400 transition-transform duration-200",
+              collapsed && "-rotate-90"
+            )}
+          />
+          {isToday ? "Today's meals and workouts" : "Meals and workouts"}
+        </span>
+        <span className="text-xs font-medium tabular-nums text-zinc-400">{summaryText}</span>
+      </button>
+      {!collapsed && (
+        <>
+          {meals.length === 0 && todayWorkouts.length === 0 && (
+            <Card className="flex flex-col items-center py-8 text-center">
+              <Utensils className="h-6 w-6 text-zinc-500" />
+              <p className="mt-3 text-sm text-zinc-300">
+                {isToday ? "Nothing logged yet today." : "Nothing was logged this day."}
               </p>
-              <ul className="mt-2 space-y-1">
-                {workout.exercises.map((e) => (
-                  <li key={e.exercise} className="flex justify-between gap-3 text-sm">
-                    <span className="truncate text-zinc-300">{e.exercise}</span>
-                    <span className="shrink-0 tabular-nums text-zinc-400">
-                      {e.topWeightKg > 0 ? `${formatWeight(e.topWeightKg, units)} × ` : ""}
-                      {e.topReps}
-                      {e.topWeightKg > 0 ? "" : " reps"}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        </Card>
-      ))}
+              {isToday && (
+                <Button variant="secondary" className="mt-4" onClick={onSnap}>
+                  Log your first meal
+                </Button>
+              )}
+            </Card>
+          )}
+          {meals.map((meal) => (
+            <MealCard key={meal.id} meal={meal} onChanged={onChanged} />
+          ))}
+          {todayWorkouts.map((workout) => (
+            <Card key={workout.id} className="p-3.5 sm:p-4">
+              <div className="flex items-start gap-3">
+                <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-violet-500/15">
+                  <Dumbbell className="h-6 w-6 text-violet-400" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold">{workout.name}</span>
+                    <Badge variant="violet">Workout</Badge>
+                    {workout.exercises.some((e) => e.pr) && (
+                      <Badge variant="amber">
+                        <Trophy className="h-3 w-3" /> PR
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="mt-1 text-xs tabular-nums text-zinc-400">
+                    {workout.exercises.reduce((sum, e) => sum + e.sets, 0)} sets,{" "}
+                    {(displayWeightNumber(workout.totalVolumeKg, units, 0) ?? 0).toLocaleString()}{" "}
+                    {units === "metric" ? "kg" : "lb"} volume
+                  </p>
+                  <ul className="mt-2 space-y-1">
+                    {workout.exercises.map((e) => (
+                      <li key={e.exercise} className="flex justify-between gap-3 text-sm">
+                        <span className="truncate text-zinc-300">{e.exercise}</span>
+                        <span className="shrink-0 tabular-nums text-zinc-400">
+                          {e.topWeightKg > 0 ? `${formatWeight(e.topWeightKg, units)} × ` : ""}
+                          {e.topReps}
+                          {e.topWeightKg > 0 ? "" : " reps"}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </Card>
+          ))}
+        </>
+      )}
     </section>
   );
 }

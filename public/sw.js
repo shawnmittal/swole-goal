@@ -1,4 +1,4 @@
-const CACHE_NAME = "swole-goal-v12";
+const CACHE_NAME = "swole-goal-v13";
 const NAV_TIMEOUT_MS = 3000;
 const SHELL_ASSETS = [
   "/",
