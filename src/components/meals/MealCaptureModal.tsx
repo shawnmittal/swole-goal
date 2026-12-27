@@ -400,40 +400,50 @@ function CaptureContent({
   if (draft) {
     return (
       <div className="space-y-4">
-        <div className="flex items-start gap-3">
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              {draft.confidence && (
+                <Badge variant={CONFIDENCE_VARIANT[draft.confidence]} className="whitespace-nowrap">
+                  <span className="capitalize">{draft.confidence}</span> confidence
+                </Badge>
+              )}
+              {photos.length > 1 && draft.imagePaths.length > 1 && (
+                <span className="text-xs tabular-nums text-zinc-400">
+                  {photos.length} photos
+                </span>
+              )}
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="shrink-0"
+              disabled={busy !== null}
+              onClick={() => {
+                setDraft(null);
+                setError(null);
+              }}
+            >
+              <RotateCcw className="w-3.5 h-3.5" /> Redo
+            </Button>
+          </div>
+
           {photos.length > 0 && draft.imagePaths.length > 0 && (
-            <div className="flex shrink-0 gap-1.5 overflow-x-auto max-w-[14rem]">
+            <div className="flex gap-2 overflow-x-auto pb-1">
               {photos.map((p, idx) => (
                 <img
                   key={p.id}
                   src={p.url}
                   alt={`Meal photo ${idx + 1}`}
-                  className="h-20 w-20 shrink-0 rounded-xl object-cover border border-zinc-800"
+                  className="h-16 w-16 sm:h-20 sm:w-20 shrink-0 rounded-xl object-cover border border-zinc-800"
                 />
               ))}
             </div>
           )}
-          <div className="min-w-0 flex-1 space-y-2">
-            {draft.confidence && (
-              <Badge variant={CONFIDENCE_VARIANT[draft.confidence]}>
-                <span className="capitalize">{draft.confidence}</span> confidence
-              </Badge>
-            )}
-            <p className="text-xs text-zinc-400">
-              AI estimate. Check the items and adjust anything that looks off.
-            </p>
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={busy !== null}
-            onClick={() => {
-              setDraft(null);
-              setError(null);
-            }}
-          >
-            <RotateCcw className="w-3.5 h-3.5" /> Redo
-          </Button>
+
+          <p className="text-xs text-zinc-400">
+            AI estimate. Check the items and adjust anything that looks off.
+          </p>
         </div>
 
         <RefineBox
