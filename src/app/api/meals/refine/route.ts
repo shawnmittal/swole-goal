@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { isGeminiConfigured, MealAnalysisSchema } from "@/lib/ai";
+import { completeAiJob, createAiJob, failAiJob, REQUEST_ID_RE } from "@/lib/ai-jobs";
 import { verifyRequestAuth } from "@/lib/auth";
 import { refineMealWithGemini } from "@/lib/nutrition";
 
@@ -8,6 +9,7 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 const BodySchema = z.object({
+  requestId: z.string().regex(REQUEST_ID_RE).nullish(),
   draft: MealAnalysisSchema,
   correctionText: z.string().trim().min(1, "Describe what to change.").max(2000),
 });
@@ -28,18 +30,20 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: z.prettifyError(body.error) }, { status: 400 });
   }
 
+  const requestId = body.data.requestId ?? null;
+  if (requestId) await createAiJob(requestId);
+
   try {
-    return NextResponse.json(
-      await refineMealWithGemini({
-        currentDraft: body.data.draft,
-        correctionText: body.data.correctionText,
-      })
-    );
+    const result = await refineMealWithGemini({
+      currentDraft: body.data.draft,
+      correctionText: body.data.correctionText,
+    });
+    if (requestId) await completeAiJob(requestId, result);
+    return NextResponse.json(result);
   } catch (err) {
     console.error("Meal refinement failed", err);
-    return NextResponse.json(
-      { error: "Gemini couldn't apply that change. Try again, or edit the items directly." },
-      { status: 502 }
-    );
+    const msg = "Gemini couldn't apply that change. Try again, or edit the items directly.";
+    if (requestId) await failAiJob(requestId, msg);
+    return NextResponse.json({ error: msg }, { status: 502 });
   }
 }

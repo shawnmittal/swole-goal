@@ -4,6 +4,12 @@ import React, { useEffect, useRef, useState } from "react";
 import { ImageUp, Loader2, Scale, Sparkles } from "lucide-react";
 import { useQuickCapture } from "@/components/layout/QuickCaptureContext";
 import { Button, Input, Modal } from "@/components/ui/primitives";
+import {
+  clearPendingAiJob,
+  loadPendingAiJob,
+  pollAiJob,
+  postAiForm,
+} from "@/lib/ai-job-client";
 import type { FitProfileScreenshotResult } from "@/lib/ai";
 import type { MassUnit, MeasurementsResponse } from "@/lib/body-comp";
 import { cn, LB_PER_KG } from "@/lib/utils";
@@ -28,6 +34,12 @@ type FieldKey = (typeof FIELDS)[number]["key"];
 type FormValues = Record<FieldKey, string>;
 
 const EMPTY_FORM = Object.fromEntries(FIELDS.map((f) => [f.key, ""])) as FormValues;
+const PENDING_SCALE_JOB_KEY = "swole:pending-scale-screenshot";
+
+interface ScaleParsePayload {
+  extracted: FitProfileScreenshotResult;
+  imagePath: string;
+}
 
 function toLocalInputValue(date: Date): string {
   const shifted = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
@@ -92,12 +104,54 @@ function ScaleCaptureForm({ onClose, onSaved }: { onClose: () => void; onSaved?:
   }, [preferredUnit]);
 
   useEffect(() => {
-    if (!previewUrl) return;
+    if (!previewUrl || !previewUrl.startsWith("blob:")) return;
     return () => URL.revokeObjectURL(previewUrl);
   }, [previewUrl]);
 
+  const applyParsed = (data: ScaleParsePayload) => {
+    const extracted = data.extracted;
+    setValues(
+      Object.fromEntries(
+        FIELDS.map((f) => [f.key, extracted[f.key] == null ? "" : String(extracted[f.key])])
+      ) as FormValues
+    );
+    setUnit(extracted.unit);
+    setImagePath(data.imagePath ?? null);
+    if (data.imagePath) {
+      setPreviewUrl((curr) => curr || `/api/media/${data.imagePath}`);
+    }
+    const taken = extracted.measuredAtLocal ? new Date(extracted.measuredAtLocal) : null;
+    const valid = taken != null && !Number.isNaN(taken.getTime());
+    setTimestampFound(valid);
+    if (valid) setMeasuredAt(toLocalInputValue(taken));
+  };
+
+  useEffect(() => {
+    const pending = loadPendingAiJob(PENDING_SCALE_JOB_KEY);
+    if (!pending) return;
+    const controller = new AbortController();
+    parseAbort.current = controller;
+    setParsing(true);
+    setError(null);
+    pollAiJob<ScaleParsePayload>(pending.requestId, { signal: controller.signal })
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        clearPendingAiJob(PENDING_SCALE_JOB_KEY);
+        applyParsed(data);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        clearPendingAiJob(PENDING_SCALE_JOB_KEY);
+        setError(err instanceof Error ? err.message : "Could not read this screenshot.");
+      })
+      .finally(() => {
+        if (parseAbort.current === controller) setParsing(false);
+      });
+  }, []);
+
   const resetForm = () => {
     parseAbort.current?.abort();
+    clearPendingAiJob(PENDING_SCALE_JOB_KEY);
     setParsing(false);
     setValues(EMPTY_FORM);
     setUnit(preferredUnit ?? "lb");
@@ -133,31 +187,16 @@ function ScaleCaptureForm({ onClose, onSaved }: { onClose: () => void; onSaved?:
     try {
       const form = new FormData();
       form.append("image", file);
-      const res = await fetch("/api/body/parse-screenshot", {
-        method: "POST",
-        body: form,
+      const data = await postAiForm<ScaleParsePayload>("/api/body/parse-screenshot", form, {
+        storageKey: PENDING_SCALE_JOB_KEY,
         signal: controller.signal,
+        notFoundMessage:
+          "Connection dropped before your screenshot finished uploading. Please select it again.",
       });
-      const data = (await res.json().catch(() => null)) as {
-        extracted?: FitProfileScreenshotResult;
-        imagePath?: string;
-        error?: string;
-      } | null;
-      if (!res.ok || !data?.extracted) {
-        throw new Error(data?.error || "Could not read this screenshot.");
+      if (!data?.extracted) {
+        throw new Error("Could not read this screenshot.");
       }
-      const extracted = data.extracted;
-      setValues(
-        Object.fromEntries(
-          FIELDS.map((f) => [f.key, extracted[f.key] == null ? "" : String(extracted[f.key])])
-        ) as FormValues
-      );
-      setUnit(extracted.unit);
-      setImagePath(data.imagePath ?? null);
-      const taken = extracted.measuredAtLocal ? new Date(extracted.measuredAtLocal) : null;
-      const valid = taken != null && !Number.isNaN(taken.getTime());
-      setTimestampFound(valid);
-      if (valid) setMeasuredAt(toLocalInputValue(taken));
+      applyParsed(data);
     } catch (err) {
       if (controller.signal.aborted) return;
       setError(err instanceof Error ? err.message : "Could not read this screenshot.");

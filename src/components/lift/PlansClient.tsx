@@ -27,6 +27,12 @@ import {
   Textarea,
 } from "@/components/ui/primitives";
 import { useQuickCapture } from "@/components/layout/QuickCaptureContext";
+import {
+  clearPendingAiJob,
+  loadPendingAiJob,
+  pollAiJob,
+  postAiJson,
+} from "@/lib/ai-job-client";
 import type { ProgramDetail, TemplateDetail, TemplateExerciseDetail } from "@/lib/workouts";
 import { cn } from "@/lib/utils";
 
@@ -108,81 +114,23 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
   return data;
 }
 
+const PENDING_PLAN_GENERATE_KEY = "swole:pending-plan-generate";
+const PENDING_PLAN_REFINE_KEY = "swole:pending-plan-refine";
+
 /**
- * Calls a long-running AI endpoint that streams NDJSON keepalive pings so mobile Safari
- * and proxies never time out an idle connection while Gemini generates a full program.
+ * Calls a long-running AI endpoint that streams NDJSON keepalive pings and persists completion
+ * to `ai_jobs`, so iOS Safari app-switching or screen lock recovers cleanly when you return.
  */
-async function apiKeepalive<T>(url: string, body: unknown): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/x-ndjson",
-      },
-      body: JSON.stringify(body),
-    });
-  } catch {
-    throw new Error("Could not reach the server. Check your connection.");
-  }
-
-  const contentType = response.headers.get("content-type") ?? "";
-  if (!contentType.includes("application/x-ndjson")) {
-    const data = (await response.json().catch(() => null)) as (T & { error?: string }) | null;
-    if (!response.ok || !data) {
-      throw new Error(data?.error ?? `Request failed (${response.status})`);
-    }
-    return data;
-  }
-
-  if (!response.body) {
-    throw new Error("Empty response from server.");
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let finalResult: T | null = null;
-
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-      for (const raw of lines) {
-        const line = raw.trim();
-        if (!line) continue;
-        const frame = JSON.parse(line) as
-          | { type: "ping" }
-          | { type: "result"; data: T }
-          | { type: "error"; error: string };
-        if (frame.type === "error") throw new Error(frame.error);
-        if (frame.type === "result") finalResult = frame.data;
-      }
-    }
-    const tail = buffer.trim();
-    if (tail) {
-      const frame = JSON.parse(tail) as
-        | { type: "ping" }
-        | { type: "result"; data: T }
-        | { type: "error"; error: string };
-      if (frame.type === "error") throw new Error(frame.error);
-      if (frame.type === "result") finalResult = frame.data;
-    }
-  } catch (err) {
-    if (err instanceof Error && err.message && !/Load failed|network|abort/i.test(err.message)) {
-      throw err;
-    }
-    throw new Error("Connection interrupted while waiting for Gemini. Refreshing plan status…");
-  }
-
-  if (finalResult === null) {
-    throw new Error("Gemini did not finish returning the plan. Try again.");
-  }
-  return finalResult;
+async function apiKeepalive<T>(
+  url: string,
+  body: Record<string, unknown>,
+  storageKey?: string
+): Promise<T> {
+  return postAiJson<T>(url, body, {
+    keepalive: true,
+    storageKey,
+    timeoutMs: 240_000,
+  });
 }
 
 const messageOf = (error: unknown) =>
@@ -362,22 +310,52 @@ function GeneratorForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    const pending = loadPendingAiJob(PENDING_PLAN_GENERATE_KEY);
+    if (!pending) return;
+    const controller = new AbortController();
+    setBusy(true);
+    setError(null);
+    pollAiJob<{ program: ProgramDetail }>(pending.requestId, {
+      signal: controller.signal,
+      timeoutMs: 240_000,
+    })
+      .then(({ program }) => {
+        if (controller.signal.aborted) return;
+        clearPendingAiJob(PENDING_PLAN_GENERATE_KEY);
+        onCreated(program);
+      })
+      .catch((e) => {
+        if (controller.signal.aborted) return;
+        clearPendingAiJob(PENDING_PLAN_GENERATE_KEY);
+        setError(messageOf(e));
+        setBusy(false);
+        onRefresh();
+      });
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const submit = async () => {
     setBusy(true);
     setError(null);
     try {
-      const { program } = await apiKeepalive<{ program: ProgramDetail }>("/api/programs/generate", {
-        goalFocus,
-        daysPerWeek,
-        sessionMinutes,
-        equipment,
-        experienceLevel,
-        focusAreas,
-        injuriesOrConstraints: injuries,
-        preferredSplit: preferredSplit || null,
-        notes,
-        autoActivate,
-      });
+      const { program } = await apiKeepalive<{ program: ProgramDetail }>(
+        "/api/programs/generate",
+        {
+          goalFocus,
+          daysPerWeek,
+          sessionMinutes,
+          equipment,
+          experienceLevel,
+          focusAreas,
+          injuriesOrConstraints: injuries,
+          preferredSplit: preferredSplit || null,
+          notes,
+          autoActivate,
+        },
+        PENDING_PLAN_GENERATE_KEY
+      );
       onCreated(program);
     } catch (e) {
       setError(messageOf(e));
@@ -849,6 +827,32 @@ function TweakBar({
   const [error, setError] = useState<string | null>(null);
   const [applied, setApplied] = useState<string | null>(null);
 
+  useEffect(() => {
+    const pending = loadPendingAiJob<{ programId?: string }>(PENDING_PLAN_REFINE_KEY);
+    if (!pending || pending.meta?.programId !== programId) return;
+    const controller = new AbortController();
+    setBusy(true);
+    setError(null);
+    pollAiJob(pending.requestId, { signal: controller.signal, timeoutMs: 240_000 })
+      .then(() => {
+        if (controller.signal.aborted) return;
+        clearPendingAiJob(PENDING_PLAN_REFINE_KEY);
+        setApplied("Applied your previous change");
+        onRefined();
+      })
+      .catch((e) => {
+        if (controller.signal.aborted) return;
+        clearPendingAiJob(PENDING_PLAN_REFINE_KEY);
+        setError(messageOf(e));
+        onRefined();
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setBusy(false);
+      });
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [programId]);
+
   const submit = async () => {
     const text = instruction.trim();
     if (text.length < 3 || busy) return;
@@ -856,7 +860,16 @@ function TweakBar({
     setError(null);
     setApplied(null);
     try {
-      await apiKeepalive(`/api/programs/${programId}/refine`, { instruction: text });
+      await postAiJson(
+        `/api/programs/${programId}/refine`,
+        { instruction: text },
+        {
+          keepalive: true,
+          storageKey: PENDING_PLAN_REFINE_KEY,
+          meta: { programId },
+          timeoutMs: 240_000,
+        }
+      );
       setInstruction("");
       setApplied(text);
       onRefined();

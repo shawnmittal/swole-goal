@@ -37,6 +37,7 @@ import {
   Textarea,
 } from "@/components/ui/primitives";
 import { useQuickCapture } from "@/components/layout/QuickCaptureContext";
+import { postAiJson } from "@/lib/ai-job-client";
 import type { Exercise, Workout, WorkoutSet } from "@/db/schema";
 import type {
   ActiveProgramSummary,
@@ -1587,9 +1588,9 @@ function DictationBox({
     setBusy(true);
     setMessage(null);
     try {
-      const { entries } = await api<{
+      const { entries } = await postAiJson<{
         entries: { exercise: Exercise; sets: (SetValues & { durationSec?: number | null })[] }[];
-      }>("/api/workouts/parse", { method: "POST", body: JSON.stringify({ text, workoutId }) });
+      }>("/api/workouts/parse", { text, workoutId });
       if (entries.length === 0) {
         setMessage({ text: "No sets found. Include a weight and reps.", isError: true });
         return;

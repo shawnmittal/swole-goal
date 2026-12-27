@@ -5,6 +5,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { bodyMeasurements, goalPeriods, workouts } from "@/db/schema";
 import { getProModel, isGeminiConfigured } from "@/lib/ai";
+import { parseRequestId } from "@/lib/ai-jobs";
 import { verifyRequestAuth } from "@/lib/auth";
 import { getCalorieFloor } from "@/lib/body-comp";
 import {
@@ -147,7 +148,10 @@ export async function POST(req: NextRequest) {
       { status: 503 }
     );
   }
+  const body = (await req.json().catch(() => null)) as { requestId?: unknown } | null;
+  const requestId = parseRequestId(body?.requestId);
   return respondWithKeepalive(req, runCheckIn, {
+    requestId,
     errorMessage: "Gemini couldn't complete the check-in. Please try again.",
   });
 }

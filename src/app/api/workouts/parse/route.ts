@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { generateObject } from "ai";
 import { z } from "zod";
 import { getFlashModel, isGeminiConfigured, ParsedWorkoutSetsSchema } from "@/lib/ai";
+import { completeAiJob, createAiJob, failAiJob, REQUEST_ID_RE } from "@/lib/ai-jobs";
 import { verifyRequestAuth } from "@/lib/auth";
 import { lbToKg } from "@/lib/utils";
 import {
@@ -16,6 +17,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const ParseSchema = z.object({
+  requestId: z.string().regex(REQUEST_ID_RE).nullish(),
   text: z.string().trim().min(2).max(2000),
   workoutId: z.string().nullish(),
 });
@@ -36,7 +38,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { text, workoutId } = parsed.data;
+  const { requestId, text, workoutId } = parsed.data;
+  if (requestId) await createAiJob(requestId);
   const [{ unitSystem }, detail] = await Promise.all([
     getUserPrefs(),
     workoutId ? getWorkoutDetail(workoutId) : null,
@@ -90,12 +93,13 @@ ${await getExerciseCatalogPrompt()}`,
         }),
       });
     }
-    return NextResponse.json({ entries });
+    const payload = { entries };
+    if (requestId) await completeAiJob(requestId, payload);
+    return NextResponse.json(payload);
   } catch (error) {
     console.error("Workout parsing failed", error);
-    return NextResponse.json(
-      { error: "Gemini could not read those sets. Try something like “bench 185x8, 185x7”." },
-      { status: 502 }
-    );
+    const msg = "Gemini could not read those sets. Try something like “bench 185x8, 185x7”.";
+    if (requestId) await failAiJob(requestId, msg);
+    return NextResponse.json({ error: msg }, { status: 502 });
   }
 }

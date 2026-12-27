@@ -18,7 +18,17 @@ import type { WeeklyCheckInResponse } from "@/app/api/coach/weekly-checkin/route
 import type { DashboardPayload } from "@/app/api/dashboard/route";
 import { useQuickCapture } from "@/components/layout/QuickCaptureContext";
 import { Button, Card, CardHeader, CardTitle } from "@/components/ui/primitives";
+import {
+  clearPendingAiJob,
+  loadPendingAiJob,
+  pollAiJob,
+  postAiJson,
+  waitForVisible,
+  waitMs,
+} from "@/lib/ai-job-client";
 import { cn, formatWater, formatWeight } from "@/lib/utils";
+
+const PENDING_CHECKIN_KEY = "swole:pending-weekly-checkin";
 
 interface ChatMessage {
   id: string;
@@ -151,6 +161,7 @@ function ChatPane() {
     const userId = `local-user-${stamp}`;
     const replyId = `local-reply-${stamp}`;
 
+    const prevCount = messages.length;
     setError(null);
     setConfirmingClear(false);
     setInput("");
@@ -161,6 +172,25 @@ function ChatPane() {
       { id: userId, role: "user", content: message },
       { id: replyId, role: "assistant", content: "" },
     ]);
+
+    const recoverFromHistory = async (): Promise<boolean> => {
+      const deadline = Date.now() + 45_000;
+      while (!controller.signal.aborted && Date.now() < deadline) {
+        await waitForVisible(controller.signal);
+        if (controller.signal.aborted) return false;
+        const history = await fetchHistory(controller.signal).catch(() => null);
+        if (
+          history &&
+          history.length > prevCount &&
+          history[history.length - 1]?.role === "assistant"
+        ) {
+          setMessages(history);
+          return true;
+        }
+        await waitMs(1500, controller.signal);
+      }
+      return false;
+    };
 
     let reply = "";
     try {
@@ -182,15 +212,21 @@ function ChatPane() {
         if (done) break;
       }
       if (!reply.trim()) {
+        if (await recoverFromHistory()) return;
         throw new Error("Gemini didn't return an answer. Check your API key and quota, then retry.");
       }
       // A text stream can't signal a mid-answer failure, but only complete replies get saved.
       const history = await fetchHistory(controller.signal).catch(() => null);
-      if (history && history[history.length - 1]?.role !== "assistant") {
+      if (history && history[history.length - 1]?.role === "assistant") {
+        setMessages(history);
+      } else if (!(await recoverFromHistory())) {
         setError("That answer was cut off, so it wasn't saved. Try asking again.");
       }
     } catch (err) {
       if (controller.signal.aborted) return;
+      // iOS Safari drops active streams on app-switch while the server finishes & saves the reply.
+      const recovered = await recoverFromHistory();
+      if (recovered) return;
       setError(err instanceof Error ? err.message : "The coach couldn't answer.");
       if (!reply.trim()) {
         setMessages((prev) => prev.filter((m) => m.id !== userId && m.id !== replyId));
@@ -392,58 +428,63 @@ function CheckInPanel() {
   const [applyState, setApplyState] = useState<"idle" | "saving" | "applied">("idle");
   const [error, setError] = useState<string | null>(null);
 
+  const runAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const pending = loadPendingAiJob(PENDING_CHECKIN_KEY);
+    if (!pending) return;
+    const controller = new AbortController();
+    runAbortRef.current = controller;
+    setRunning(true);
+    setError(null);
+    pollAiJob<WeeklyCheckInResponse>(pending.requestId, {
+      signal: controller.signal,
+      timeoutMs: 240_000,
+    })
+      .then((payload) => {
+        if (controller.signal.aborted) return;
+        clearPendingAiJob(PENDING_CHECKIN_KEY);
+        setResult(payload);
+        setApplyState("idle");
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        clearPendingAiJob(PENDING_CHECKIN_KEY);
+        setError(err instanceof Error ? err.message : "The check-in didn't finish.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setRunning(false);
+      });
+    return () => controller.abort();
+  }, []);
+
   const run = async () => {
+    const controller = new AbortController();
+    runAbortRef.current?.abort();
+    runAbortRef.current = controller;
     setRunning(true);
     setError(null);
     try {
-      const res = await fetch("/api/coach/weekly-checkin", {
-        method: "POST",
-        headers: { Accept: "application/x-ndjson" },
-      });
-      const ct = res.headers.get("content-type") ?? "";
-      if (!ct.includes("application/x-ndjson")) {
-        if (!res.ok) throw new Error(await errorMessage(res, "The check-in didn't finish."));
-        setResult(await res.json());
-        setApplyState("idle");
-        return;
-      }
-      if (!res.body) throw new Error("Empty response from server.");
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let payload: WeeklyCheckInResponse | null = null;
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-        for (const raw of lines) {
-          const line = raw.trim();
-          if (!line) continue;
-          const frame = JSON.parse(line) as
-            | { type: "ping" }
-            | { type: "result"; data: WeeklyCheckInResponse }
-            | { type: "error"; error: string };
-          if (frame.type === "error") throw new Error(frame.error);
-          if (frame.type === "result") payload = frame.data;
+      const payload = await postAiJson<WeeklyCheckInResponse>(
+        "/api/coach/weekly-checkin",
+        {},
+        {
+          keepalive: true,
+          storageKey: PENDING_CHECKIN_KEY,
+          signal: controller.signal,
+          timeoutMs: 240_000,
         }
+      );
+      if (!controller.signal.aborted) {
+        setResult(payload);
+        setApplyState("idle");
       }
-      if (buffer.trim()) {
-        const frame = JSON.parse(buffer.trim()) as
-          | { type: "ping" }
-          | { type: "result"; data: WeeklyCheckInResponse }
-          | { type: "error"; error: string };
-        if (frame.type === "error") throw new Error(frame.error);
-        if (frame.type === "result") payload = frame.data;
-      }
-      if (!payload) throw new Error("The check-in didn't finish.");
-      setResult(payload);
-      setApplyState("idle");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "The check-in didn't finish.");
+      if (!controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : "The check-in didn't finish.");
+      }
     } finally {
-      setRunning(false);
+      if (!controller.signal.aborted) setRunning(false);
     }
   };
 

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { generateObject } from "ai";
 import { z } from "zod";
 import { getFlashModel, isGeminiConfigured, TrainingProgramSchema } from "@/lib/ai";
+import { REQUEST_ID_RE } from "@/lib/ai-jobs";
 import { verifyRequestAuth } from "@/lib/auth";
 import { respondWithKeepalive } from "@/lib/ndjson-keepalive";
 import {
@@ -15,7 +16,10 @@ import {
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-const RefineSchema = z.object({ instruction: z.string().trim().min(3).max(2000) });
+const RefineSchema = z.object({
+  requestId: z.string().regex(REQUEST_ID_RE).nullish(),
+  instruction: z.string().trim().min(3).max(2000),
+});
 
 /** Serialises a program in the same shape Gemini must return. */
 function toAIShape(program: ProgramDetail) {
@@ -67,7 +71,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     );
   }
 
-  const { instruction } = parsed.data;
+  const { instruction, requestId } = parsed.data;
   return respondWithKeepalive(
     req,
     async () => {
@@ -104,6 +108,9 @@ ${await getExerciseCatalogPrompt()}`,
       }
       return { program: await getProgramDetail(id) };
     },
-    { errorMessage: "Gemini could not apply that change. The plan was not modified." }
+    {
+      requestId: requestId ?? null,
+      errorMessage: "Gemini could not apply that change. The plan was not modified.",
+    }
   );
 }

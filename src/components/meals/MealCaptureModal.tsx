@@ -19,6 +19,7 @@ import {
 import { useQuickCapture } from "@/components/layout/QuickCaptureContext";
 import { Badge, Button, Input, Modal, Select, Textarea } from "@/components/ui/primitives";
 import type { SavedMeal } from "@/db/schema";
+import { postAiJson } from "@/lib/ai-job-client";
 import type { MealAnalysisResult } from "@/lib/ai";
 import type { MealAnalysisResponse, MealInputMode } from "@/lib/nutrition";
 import { cn, generateId, getLocalDateString } from "@/lib/utils";
@@ -563,10 +564,10 @@ function CaptureContent({
         assumptions: draft.assumptions,
         clarifyingQuestion: draft.clarifyingQuestion,
       };
-      const result = await requestJson<MealAnalysisResponse>(
-        "/api/meals/refine",
-        jsonInit("POST", { draft: currentDraft, correctionText })
-      );
+      const result = await postAiJson<MealAnalysisResponse>("/api/meals/refine", {
+        draft: currentDraft,
+        correctionText,
+      });
       setDraft({
         ...draft,
         title: result.draft.mealTitle,

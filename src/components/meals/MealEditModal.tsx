@@ -4,6 +4,8 @@ import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Loader2, Plus, Sparkles, Trash2 } from "lucide-react";
 import type { DashboardPayload } from "@/app/api/dashboard/route";
 import { Button, Input, Modal, Select } from "@/components/ui/primitives";
+import { postAiJson } from "@/lib/ai-job-client";
+import type { MealAnalysisResponse } from "@/lib/nutrition";
 
 type LoggedMeal = DashboardPayload["nutrition"]["meals"][number];
 type MealType = "breakfast" | "lunch" | "dinner" | "snack" | "drink";
@@ -176,22 +178,16 @@ export function MealEditModal({
         fiberG: round1(num(it.fiberG)),
         confidence: it.confidence,
       }));
-      const res = await fetch("/api/meals/refine", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          draft: {
-            mealTitle: title.trim() || meal.title,
-            overallConfidence: "medium",
-            items: draftItems,
-            assumptions: [],
-            clarifyingQuestion: null,
-          },
-          correctionText,
-        }),
+      const body = await postAiJson<MealAnalysisResponse>("/api/meals/refine", {
+        draft: {
+          mealTitle: title.trim() || meal.title,
+          overallConfidence: "medium",
+          items: draftItems,
+          assumptions: [],
+          clarifyingQuestion: null,
+        },
+        correctionText,
       });
-      const body = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(body?.error || "AI tweak failed.");
       const nextDraft = body?.draft;
       if (nextDraft?.mealTitle) setTitle(nextDraft.mealTitle);
       if (Array.isArray(nextDraft?.items) && nextDraft.items.length > 0) {

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { generateObject } from "ai";
 import { z } from "zod";
 import { getFlashModel, isGeminiConfigured, TrainingProgramSchema } from "@/lib/ai";
+import { REQUEST_ID_RE } from "@/lib/ai-jobs";
 import { verifyRequestAuth } from "@/lib/auth";
 import { respondWithKeepalive } from "@/lib/ndjson-keepalive";
 import {
@@ -22,6 +23,7 @@ const textList = z
   .transform((v) => (Array.isArray(v) ? v.join(", ") : (v ?? "")).trim());
 
 const IntakeSchema = z.object({
+  requestId: z.string().regex(REQUEST_ID_RE).nullish(),
   goalFocus: z
     .enum(["recomp", "hypertrophy", "strength", "fat_loss_retention"])
     .default("recomp"),
@@ -59,7 +61,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { autoActivate, ...intake } = parsed.data;
+  const { autoActivate, requestId, ...intake } = parsed.data;
   return respondWithKeepalive(
     req,
     async () => {
@@ -103,6 +105,7 @@ ${await getExerciseCatalogPrompt()}`,
     },
     {
       successStatus: 201,
+      requestId: requestId ?? null,
       errorMessage: "Gemini could not generate a plan. Try again, or simplify your constraints.",
     }
   );
