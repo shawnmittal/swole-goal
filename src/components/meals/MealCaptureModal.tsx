@@ -44,9 +44,18 @@ interface Draft {
   sanityWarning: string | null;
   model: string | null;
   imagePath: string | null;
+  imagePaths: string[];
   inputMode: MealInputMode;
   note: string;
 }
+
+interface AttachedPhoto {
+  id: string;
+  file: File;
+  url: string;
+}
+
+const MAX_PHOTOS = 5;
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: "photo", label: "Photo / Label" },
@@ -113,6 +122,7 @@ function blankManualDraft(): Draft {
     sanityWarning: null,
     model: null,
     imagePath: null,
+    imagePaths: [],
     inputMode: "text",
     note: "",
   };
@@ -196,24 +206,62 @@ function CaptureContent({
   const [busy, setBusy] = useState<"analyze" | "refine" | "save" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const [photo, setPhoto] = useState<{ file: File; url: string } | null>(null);
+  const [photos, setPhotos] = useState<AttachedPhoto[]>([]);
+  const photosRef = useRef<AttachedPhoto[]>([]);
+  photosRef.current = photos;
   const [isLabel, setIsLabel] = useState(false);
   const [photoNote, setPhotoNote] = useState("");
   const [text, setText] = useState("");
   const [usedVoice, setUsedVoice] = useState(false);
 
   useEffect(() => {
-    if (!photo) return;
-    return () => URL.revokeObjectURL(photo.url);
-  }, [photo]);
+    return () => {
+      for (const p of photosRef.current) URL.revokeObjectURL(p.url);
+    };
+  }, []);
 
-  const selectPhoto = useCallback((file: File | null | undefined) => {
+  const addPhotos = useCallback((files: FileList | File[]) => {
     setError(null);
-    if (!file) return setPhoto(null);
-    if (file.type && !file.type.startsWith("image/")) {
-      return setError("That file isn't an image.");
+    const list = Array.from(files);
+    if (list.length === 0) return;
+    const valid = list.filter((f) => !f.type || f.type.startsWith("image/"));
+    if (valid.length === 0) {
+      setError("Please select image files.");
+      return;
     }
-    setPhoto({ file, url: URL.createObjectURL(file) });
+    setPhotos((prev) => {
+      const remaining = MAX_PHOTOS - prev.length;
+      if (remaining <= 0) {
+        setError(`You can attach up to ${MAX_PHOTOS} photos per meal.`);
+        return prev;
+      }
+      if (valid.length > remaining) {
+        setError(`Added the first ${remaining} photo${remaining === 1 ? "" : "s"} (${MAX_PHOTOS} max per meal).`);
+      }
+      const next = valid.slice(0, remaining).map((file) => ({
+        id: generateId("img"),
+        file,
+        url: URL.createObjectURL(file),
+      }));
+      return [...prev, ...next];
+    });
+  }, []);
+
+  const removePhoto = useCallback((id: string) => {
+    setError(null);
+    setPhotos((prev) => {
+      const target = prev.find((p) => p.id === id);
+      if (target) URL.revokeObjectURL(target.url);
+      return prev.filter((p) => p.id !== id);
+    });
+  }, []);
+
+  const clearPhotos = useCallback(() => {
+    setError(null);
+    setPhotos((prev) => {
+      for (const p of prev) URL.revokeObjectURL(p.url);
+      return [];
+    });
   }, []);
 
   const finish = () => {
@@ -242,16 +290,24 @@ function CaptureContent({
       const form = new FormData();
       form.set("inputMode", inputMode);
       if (source === "photo") {
-        if (!photo) return;
-        form.set("image", await compressImage(photo.file), "meal.jpg");
+        if (photos.length === 0) return;
+        const compressed = await Promise.all(photos.map((p) => compressImage(p.file)));
+        compressed.forEach((blob, idx) => {
+          form.append("images", blob, `meal-${idx + 1}.jpg`);
+        });
         form.set("contextNote", note);
       } else {
         form.set("text", note);
       }
-      const result = await requestJson<MealAnalysisResponse & { imagePath: string | null }>(
-        "/api/meals/analyze",
-        { method: "POST", body: form }
-      );
+      const result = await requestJson<
+        MealAnalysisResponse & { imagePath: string | null; imagePaths?: string[] }
+      >("/api/meals/analyze", { method: "POST", body: form });
+      const returnedPaths =
+        result.imagePaths && result.imagePaths.length > 0
+          ? result.imagePaths
+          : result.imagePath
+            ? [result.imagePath]
+            : [];
       setDraft({
         title: result.draft.mealTitle,
         items: result.draft.items.map((i) => ({ ...i, key: generateId("row") })),
@@ -260,7 +316,8 @@ function CaptureContent({
         confidence: result.draft.overallConfidence,
         sanityWarning: result.sanityWarning,
         model: result.model,
-        imagePath: result.imagePath,
+        imagePath: returnedPaths[0] ?? null,
+        imagePaths: returnedPaths,
         inputMode,
         note,
       });
@@ -308,6 +365,7 @@ function CaptureContent({
           title: source.title.trim() || items.map((i) => i.name.trim()).join(", ").slice(0, 200),
           inputMode: source.inputMode,
           imagePath: source.imagePath,
+          imagePaths: source.imagePaths.length > 0 ? source.imagePaths : null,
           userContextNote: source.note || null,
           items,
           aiConfidence: source.confidence,
@@ -343,12 +401,17 @@ function CaptureContent({
     return (
       <div className="space-y-4">
         <div className="flex items-start gap-3">
-          {photo && draft.imagePath && (
-            <img
-              src={photo.url}
-              alt="Your meal"
-              className="h-20 w-20 shrink-0 rounded-xl object-cover border border-zinc-800"
-            />
+          {photos.length > 0 && draft.imagePaths.length > 0 && (
+            <div className="flex shrink-0 gap-1.5 overflow-x-auto max-w-[14rem]">
+              {photos.map((p, idx) => (
+                <img
+                  key={p.id}
+                  src={p.url}
+                  alt={`Meal photo ${idx + 1}`}
+                  className="h-20 w-20 shrink-0 rounded-xl object-cover border border-zinc-800"
+                />
+              ))}
+            </div>
           )}
           <div className="min-w-0 flex-1 space-y-2">
             {draft.confidence && (
@@ -420,8 +483,10 @@ function CaptureContent({
 
       {tab === "photo" && (
         <PhotoTab
-          photoUrl={photo?.url ?? null}
-          onSelect={selectPhoto}
+          photos={photos}
+          onAdd={addPhotos}
+          onRemove={removePhoto}
+          onClear={clearPhotos}
           isLabel={isLabel}
           onIsLabelChange={setIsLabel}
           note={photoNote}
@@ -482,8 +547,10 @@ function AnalyzeButton({
 }
 
 function PhotoTab({
-  photoUrl,
-  onSelect,
+  photos,
+  onAdd,
+  onRemove,
+  onClear,
   isLabel,
   onIsLabelChange,
   note,
@@ -492,8 +559,10 @@ function PhotoTab({
   onAnalyze,
   errorBanner,
 }: {
-  photoUrl: string | null;
-  onSelect: (file: File | null | undefined) => void;
+  photos: AttachedPhoto[];
+  onAdd: (files: FileList | File[]) => void;
+  onRemove: (id: string) => void;
+  onClear: () => void;
   isLabel: boolean;
   onIsLabelChange: (value: boolean) => void;
   note: string;
@@ -509,20 +578,21 @@ function PhotoTab({
   useEffect(() => {
     if (analyzing) return;
     const onPaste = (e: ClipboardEvent) => {
-      const file = Array.from(e.clipboardData?.files ?? []).find((f) =>
+      const files = Array.from(e.clipboardData?.files ?? []).filter((f) =>
         f.type.startsWith("image/")
       );
-      if (file) onSelect(file);
+      if (files.length > 0) onAdd(files);
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [analyzing, onSelect]);
+  }, [analyzing, onAdd]);
 
   const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) onSelect(file);
+    if (e.target.files && e.target.files.length > 0) onAdd(e.target.files);
     e.target.value = ""; // allow re-selecting the same file
   };
+
+  const canAddMore = photos.length < MAX_PHOTOS;
 
   return (
     <div className="space-y-4">
@@ -538,30 +608,38 @@ function PhotoTab({
         ref={libraryRef}
         type="file"
         accept="image/*"
+        multiple
         className="hidden"
         onChange={onFileChange}
       />
 
-      <div className="flex gap-2">
-        {[
-          { value: false, label: "Meal photo" },
-          { value: true, label: "Nutrition label" },
-        ].map((o) => (
-          <button
-            key={o.label}
-            aria-pressed={isLabel === o.value}
-            disabled={analyzing}
-            onClick={() => onIsLabelChange(o.value)}
-            className={cn(
-              "h-8 rounded-full border px-3 text-xs font-medium transition cursor-pointer",
-              isLabel === o.value
-                ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
-                : "border-zinc-800 text-zinc-400 hover:text-zinc-200"
-            )}
-          >
-            {o.label}
-          </button>
-        ))}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex gap-2">
+          {[
+            { value: false, label: "Meal photos" },
+            { value: true, label: "Nutrition label(s)" },
+          ].map((o) => (
+            <button
+              key={o.label}
+              aria-pressed={isLabel === o.value}
+              disabled={analyzing}
+              onClick={() => onIsLabelChange(o.value)}
+              className={cn(
+                "h-8 rounded-full border px-3 text-xs font-medium transition cursor-pointer",
+                isLabel === o.value
+                  ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
+                  : "border-zinc-800 text-zinc-400 hover:text-zinc-200"
+              )}
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
+        {photos.length > 0 && (
+          <span className="text-xs tabular-nums text-zinc-400">
+            {photos.length}/{MAX_PHOTOS}
+          </span>
+        )}
       </div>
 
       <div
@@ -573,28 +651,76 @@ function PhotoTab({
         onDrop={(e) => {
           e.preventDefault();
           setDragging(false);
-          if (!analyzing && e.dataTransfer.files[0]) onSelect(e.dataTransfer.files[0]);
+          if (!analyzing && e.dataTransfer.files.length > 0) onAdd(e.dataTransfer.files);
         }}
         className={cn(
           "rounded-2xl border border-dashed transition",
           dragging ? "border-emerald-500 bg-emerald-500/10" : "border-zinc-700 bg-zinc-900/50"
         )}
       >
-        {photoUrl ? (
-          <div className="relative">
-            <img
-              src={photoUrl}
-              alt="Selected meal"
-              className="max-h-72 w-full rounded-2xl object-contain"
-            />
+        {photos.length > 0 ? (
+          <div className="space-y-3 p-3">
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+              {photos.map((p, idx) => (
+                <div
+                  key={p.id}
+                  className="relative aspect-square overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950"
+                >
+                  <img
+                    src={p.url}
+                    alt={`Selected meal photo ${idx + 1}`}
+                    className="h-full w-full object-cover"
+                  />
+                  <span className="absolute left-1.5 top-1.5 rounded-full bg-zinc-950/80 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-zinc-200">
+                    {idx + 1}
+                  </span>
+                  {!analyzing && (
+                    <button
+                      type="button"
+                      onClick={() => onRemove(p.id)}
+                      aria-label={`Remove photo ${idx + 1}`}
+                      className="absolute right-1.5 top-1.5 rounded-full bg-zinc-950/80 p-1.5 text-zinc-200 hover:bg-zinc-800 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
             {!analyzing && (
-              <button
-                onClick={() => onSelect(null)}
-                aria-label="Remove photo"
-                className="absolute right-2 top-2 rounded-full bg-zinc-950/80 p-2 text-zinc-200 hover:bg-zinc-800 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {canAddMore && (
+                  <>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => cameraRef.current?.click()}
+                    >
+                      <Camera className="w-3.5 h-3.5" /> Take another
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => libraryRef.current?.click()}
+                    >
+                      <ImagePlus className="w-3.5 h-3.5" /> Add from library
+                    </Button>
+                  </>
+                )}
+                {photos.length > 1 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="ml-auto text-zinc-400"
+                    onClick={onClear}
+                  >
+                    Clear all
+                  </Button>
+                )}
+              </div>
             )}
           </div>
         ) : (
@@ -609,11 +735,11 @@ function PhotoTab({
                 className="flex-1"
                 onClick={() => libraryRef.current?.click()}
               >
-                <ImagePlus className="w-5 h-5" /> Choose image
+                <ImagePlus className="w-5 h-5" /> Choose images
               </Button>
             </div>
-            <p className="hidden text-xs text-zinc-500 sm:block">
-              You can also drop or paste an image here.
+            <p className="text-xs text-zinc-500">
+              Attach up to {MAX_PHOTOS} photos (e.g. plate + side + nutrition label). Drop or paste on desktop.
             </p>
           </div>
         )}
@@ -630,7 +756,7 @@ function PhotoTab({
         }
       />
       {errorBanner}
-      <AnalyzeButton analyzing={analyzing} disabled={!photoUrl} onClick={onAnalyze} />
+      <AnalyzeButton analyzing={analyzing} disabled={photos.length === 0} onClick={onAnalyze} />
     </div>
   );
 }

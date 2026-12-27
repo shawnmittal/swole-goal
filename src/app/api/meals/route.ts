@@ -27,6 +27,7 @@ const CreateSchema = z.object({
   title: z.string().trim().min(1, "Give this meal a name.").max(200),
   inputMode: MealInputModeSchema.default("text"),
   imagePath: MealImagePathSchema.nullish(),
+  imagePaths: z.array(MealImagePathSchema).max(5).nullish(),
   userContextNote: z.string().trim().max(5000).nullish(),
   items: z.array(MealItemInputSchema).min(1, "Add at least one item.").max(100),
   aiConfidence: z.enum(["high", "medium", "low"]).nullish(),
@@ -96,6 +97,9 @@ export async function POST(req: NextRequest) {
         })
         .run();
     }
+    const allPaths = Array.from(
+      new Set([...(body.imagePaths ?? []), ...(body.imagePath ? [body.imagePath] : [])])
+    );
     const mealId = insertFoodLog(
       tx,
       {
@@ -104,7 +108,8 @@ export async function POST(req: NextRequest) {
         mealType: body.mealType,
         title: body.title,
         inputMode: body.inputMode,
-        imagePath: body.imagePath ?? null,
+        imagePath: allPaths[0] ?? null,
+        imagePathsJson: allPaths.length > 0 ? JSON.stringify(allPaths) : null,
         userContextNote: body.userContextNote || null,
         aiConfidence: body.aiConfidence ?? null,
         aiAssumptionsJson: body.assumptions ? JSON.stringify(body.assumptions) : null,

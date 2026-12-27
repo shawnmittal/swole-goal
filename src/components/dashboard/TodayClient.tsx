@@ -1303,6 +1303,22 @@ function WorkoutsSection({
 
 type Meal = DashboardPayload["nutrition"]["meals"][number];
 
+function getMealImagePaths(meal: Meal): string[] {
+  const paths: string[] = [];
+  if (meal.imagePathsJson) {
+    try {
+      const parsed = JSON.parse(meal.imagePathsJson);
+      if (Array.isArray(parsed)) {
+        for (const p of parsed) if (typeof p === "string" && p) paths.push(p);
+      }
+    } catch {
+      // Ignore malformed JSON.
+    }
+  }
+  if (meal.imagePath && !paths.includes(meal.imagePath)) paths.unshift(meal.imagePath);
+  return paths;
+}
+
 function MealCard({ meal, onChanged }: { meal: Meal; onChanged: () => void }) {
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -1311,6 +1327,7 @@ function MealCard({ meal, onChanged }: { meal: Meal; onChanged: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const confirmTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(confirmTimer.current), []);
+  const imagePaths = getMealImagePaths(meal);
 
   const onDelete = async () => {
     clearTimeout(confirmTimer.current);
@@ -1336,13 +1353,20 @@ function MealCard({ meal, onChanged }: { meal: Meal; onChanged: () => void }) {
     <>
       <Card className={cn("p-3.5 sm:p-4", deleting && "opacity-50")}>
         <div className="flex items-start gap-3">
-          {meal.imagePath ? (
-            <img
-              src={`/api/media/${meal.imagePath}`}
-              alt=""
-              loading="lazy"
-              className="h-14 w-14 shrink-0 rounded-xl bg-zinc-800 object-cover"
-            />
+          {imagePaths.length > 0 ? (
+            <div className="relative h-14 w-14 shrink-0">
+              <img
+                src={`/api/media/${imagePaths[0]}`}
+                alt=""
+                loading="lazy"
+                className="h-14 w-14 rounded-xl bg-zinc-800 object-cover"
+              />
+              {imagePaths.length > 1 && (
+                <span className="absolute bottom-1 right-1 rounded-md bg-zinc-950/85 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-zinc-100">
+                  +{imagePaths.length - 1}
+                </span>
+              )}
+            </div>
           ) : (
             <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-zinc-800">
               <Utensils className="h-5 w-5 text-zinc-400" />
@@ -1361,13 +1385,14 @@ function MealCard({ meal, onChanged }: { meal: Meal; onChanged: () => void }) {
               <span className="ml-2.5">{Math.round(meal.totalCarbsG)}g C</span>
               <span className="ml-2.5">{Math.round(meal.totalFatG)}g F</span>
             </p>
-            {meal.items.length > 0 && (
+            {(meal.items.length > 0 || imagePaths.length > 1) && (
               <button
                 onClick={() => setExpanded((v) => !v)}
                 aria-expanded={expanded}
                 className="mt-1.5 inline-flex cursor-pointer items-center gap-1 py-1 text-xs font-medium text-zinc-400 hover:text-zinc-100"
               >
                 {meal.items.length} {meal.items.length === 1 ? "item" : "items"}
+                {imagePaths.length > 1 ? ` · ${imagePaths.length} photos` : ""}
                 <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", expanded && "rotate-180")} />
               </button>
             )}
@@ -1401,22 +1426,37 @@ function MealCard({ meal, onChanged }: { meal: Meal; onChanged: () => void }) {
           </div>
         </div>
         {expanded && (
-          <ul className="mt-3 space-y-2.5 border-t border-zinc-800 pt-3">
-            {meal.items.map((item) => (
-              <li key={item.id} className="flex justify-between gap-3 text-sm">
-                <div className="min-w-0">
-                  <div className="text-zinc-200">{item.name}</div>
-                  <div className="text-xs text-zinc-500">{item.portionDescription}</div>
-                </div>
-                <div className="shrink-0 text-right tabular-nums">
-                  <div className="text-zinc-300">{item.calories} kcal</div>
-                  <div className="text-xs text-zinc-500">
-                    {Math.round(item.proteinG)}P / {Math.round(item.carbsG)}C / {Math.round(item.fatG)}F
+          <div className="mt-3 space-y-3 border-t border-zinc-800 pt-3">
+            {imagePaths.length > 1 && (
+              <div className="flex gap-2 overflow-x-auto pb-1">
+                {imagePaths.map((img, idx) => (
+                  <img
+                    key={img}
+                    src={`/api/media/${img}`}
+                    alt={`${meal.title} photo ${idx + 1}`}
+                    loading="lazy"
+                    className="h-20 w-20 shrink-0 rounded-xl border border-zinc-800 bg-zinc-800 object-cover"
+                  />
+                ))}
+              </div>
+            )}
+            <ul className="space-y-2.5">
+              {meal.items.map((item) => (
+                <li key={item.id} className="flex justify-between gap-3 text-sm">
+                  <div className="min-w-0">
+                    <div className="text-zinc-200">{item.name}</div>
+                    <div className="text-xs text-zinc-500">{item.portionDescription}</div>
                   </div>
-                </div>
-              </li>
-            ))}
-          </ul>
+                  <div className="shrink-0 text-right tabular-nums">
+                    <div className="text-zinc-300">{item.calories} kcal</div>
+                    <div className="text-xs text-zinc-500">
+                      {Math.round(item.proteinG)}P / {Math.round(item.carbsG)}C / {Math.round(item.fatG)}F
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
         {error && <p role="alert" className="mt-2 text-xs text-rose-400">{error}</p>}
       </Card>

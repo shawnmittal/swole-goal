@@ -187,21 +187,37 @@ function finalizeDraft(raw: MealAnalysisResult): MealAnalysisResponse {
 export async function analyzeMealWithGemini({
   imageBuffer,
   imageMimeType,
+  images,
   text,
   contextNote,
   inputMode,
 }: {
   imageBuffer?: Buffer;
   imageMimeType?: string;
+  images?: Array<{ buffer: Buffer; mimeType?: string }>;
   text?: string;
   contextNote?: string;
   inputMode: MealInputMode;
 }): Promise<MealAnalysisResponse> {
-  const instruction = !imageBuffer
-    ? "Estimate the nutrition of the meal described below."
-    : inputMode === "label_photo"
-      ? "This photo shows a nutrition label. Transcribe its values exactly rather than estimating. Log one serving unless the user's note gives a different amount, then scale. State the serving size and number of servings used in assumptions."
-      : "Identify every food and drink in this meal photo and estimate its nutrition.";
+  const allImages =
+    images && images.length > 0
+      ? images
+      : imageBuffer
+        ? [{ buffer: imageBuffer, mimeType: imageMimeType }]
+        : [];
+
+  const count = allImages.length;
+  const instruction =
+    count === 0
+      ? "Estimate the nutrition of the meal described below."
+      : inputMode === "label_photo"
+        ? count === 1
+          ? "This photo shows a nutrition label. Transcribe its values exactly rather than estimating. Log one serving unless the user's note gives a different amount, then scale. State the serving size and number of servings used in assumptions."
+          : `These ${count} photos show nutrition labels and/or food packaging for one meal. Transcribe each label's exact values, combine them into one meal (one item per distinct product), and scale by serving count if the user's note specifies one. State serving sizes used in assumptions.`
+        : count === 1
+          ? "Identify every food and drink in this meal photo and estimate its nutrition."
+          : `These ${count} photos all belong to the same meal (for example, multiple dishes, different angles of the same plate, or food alongside nutrition labels/packaging). Combine everything into one unified meal without double-counting foods shown from multiple angles. When a nutrition label is included, use its exact numbers for that item.`;
+
   const prompt = [
     instruction,
     text && `Meal description from the user: ${text}`,
@@ -220,15 +236,11 @@ export async function analyzeMealWithGemini({
         role: "user",
         content: [
           { type: "text", text: prompt },
-          ...(imageBuffer
-            ? [
-                {
-                  type: "image" as const,
-                  image: imageBuffer,
-                  mediaType: imageMimeType || "image/webp",
-                },
-              ]
-            : []),
+          ...allImages.map((img) => ({
+            type: "image" as const,
+            image: img.buffer,
+            mediaType: img.mimeType || "image/webp",
+          })),
         ],
       },
     ],

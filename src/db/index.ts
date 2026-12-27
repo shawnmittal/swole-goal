@@ -75,6 +75,7 @@ function bootstrapSchema(sqlite: Database.Database) {
       title TEXT NOT NULL,
       input_mode TEXT NOT NULL DEFAULT 'photo',
       image_path TEXT,
+      image_paths_json TEXT,
       user_context_note TEXT,
       total_calories INTEGER NOT NULL,
       total_protein_g REAL NOT NULL,
@@ -325,6 +326,7 @@ function bootstrapSchema(sqlite: Database.Database) {
   ensureColumn("goal_periods", "target_water_ml", "INTEGER NOT NULL DEFAULT 2957");
   ensureColumn("daily_summaries", "water_ml", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn("daily_summaries", "hit_water_goal", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn("food_logs", "image_paths_json", "TEXT");
 
   // Safely ensure at most one active (ended_at IS NULL) workout exists before adding the partial unique index.
   try {

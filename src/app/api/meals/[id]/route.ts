@@ -75,7 +75,19 @@ export async function DELETE(req: NextRequest, { params }: Ctx) {
   const { id } = await params;
   const [deleted] = await db.delete(foodLogs).where(eq(foodLogs.id, id)).returning();
   if (!deleted) return notFound();
-  await deleteUploadIfUnreferenced(deleted.imagePath);
+  const pathsToClean = new Set<string>();
+  if (deleted.imagePath) pathsToClean.add(deleted.imagePath);
+  if (deleted.imagePathsJson) {
+    try {
+      const parsed = JSON.parse(deleted.imagePathsJson);
+      if (Array.isArray(parsed)) {
+        for (const p of parsed) if (typeof p === "string" && p) pathsToClean.add(p);
+      }
+    } catch {
+      // Ignore malformed JSON.
+    }
+  }
+  await Promise.all([...pathsToClean].map((p) => deleteUploadIfUnreferenced(p)));
   await recomputeDailySummary(deleted.localDate);
   return NextResponse.json({ ok: true });
 }

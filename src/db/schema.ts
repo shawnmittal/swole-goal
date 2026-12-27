@@ -64,6 +64,7 @@ export const foodLogs = sqliteTable(
     title: text("title").notNull(),
     inputMode: text("input_mode").notNull().default("photo"), // 'photo' | 'label_photo' | 'text' | 'voice' | 'saved_meal'
     imagePath: text("image_path"),
+    imagePathsJson: text("image_paths_json"), // JSON string[] when multiple photos attached
     userContextNote: text("user_context_note"),
     totalCalories: integer("total_calories").notNull(),
     totalProteinG: real("total_protein_g").notNull(),
