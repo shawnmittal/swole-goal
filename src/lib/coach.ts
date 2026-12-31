@@ -4,6 +4,7 @@ import { db } from "@/db";
 import {
   bodyMeasurements,
   dailySummaries,
+  dayStatus,
   exercises,
   foodLogs,
   goalPeriods,
@@ -199,6 +200,7 @@ export async function assembleCoachContext() {
     todaySupplements,
     suppAdherence14d,
     summaries,
+    recentSickRows,
     measurements,
     recentWorkouts,
     active,
@@ -217,6 +219,17 @@ export async function assembleCoachContext() {
       .from(dailySummaries)
       .where(and(gte(dailySummaries.localDate, since), lt(dailySummaries.localDate, today)))
       .orderBy(asc(dailySummaries.localDate)),
+    db
+      .select()
+      .from(dayStatus)
+      .where(
+        and(
+          eq(dayStatus.isSick, true),
+          gte(dayStatus.localDate, since),
+          lte(dayStatus.localDate, today)
+        )
+      )
+      .orderBy(asc(dayStatus.localDate)),
     db
       .select()
       .from(bodyMeasurements)
@@ -257,11 +270,28 @@ export async function assembleCoachContext() {
   const todayWaterMl = todayWaters.reduce((total, row) => total + row.amountMl, 0);
   const targetWaterMl = goal?.targetWaterMl ?? DEFAULT_TARGET_WATER_ML;
 
+  const todaySick = recentSickRows.find((r) => r.localDate === today) ?? null;
+
   return {
     today,
     localTime,
     weightUnit: unit,
     waterUnit,
+    ...(todaySick
+      ? {
+          todayStatus: {
+            isSick: true,
+            ...(todaySick.note ? { note: todaySick.note } : {}),
+          },
+        }
+      : {}),
+    ...(recentSickRows.length > 0
+      ? {
+          recentSickDays: recentSickRows.map((r) =>
+            r.note ? `${r.localDate.slice(5)}: ${r.note}` : r.localDate.slice(5)
+          ),
+        }
+      : {}),
     athlete: {
       name: settings?.displayName ?? "Athlete",
       heightCm: settings?.heightCm ?? null,
@@ -309,7 +339,7 @@ export async function assembleCoachContext() {
         }
       : {}),
     last14Days: {
-      columns: `date,kcal,proteinG,water_${waterUnit},trained (null kcal = nothing logged)`,
+      columns: `date,kcal,proteinG,water_${waterUnit},trained,sick (null kcal = nothing logged)`,
       rows: summaries.map((s) => {
         const logged = s.calories > 0;
         return [
@@ -318,6 +348,7 @@ export async function assembleCoachContext() {
           logged ? Math.round(s.proteinG) : null,
           s.waterMl > 0 ? displayWaterNumber(s.waterMl, unitSystem) : null,
           s.workoutCompleted ? 1 : 0,
+          s.isSick ? 1 : 0,
         ];
       }),
     },
@@ -370,6 +401,7 @@ Ground rules:
 - Protein first, then calories, then carbs and fat. For meal ideas, give 2-3 concrete options with portions and approximate kcal and protein that fit what is REMAINING today, and account for the local time.
 - Judge body weight by the trend weight, not single weigh-ins. Consumer scale body fat and lean mass readings are noisy (hydration, sodium, starting/stopping creatine), so only draw conclusions from multi-week direction.
 - For lifting, reason from logged top sets and e1RM. Prefer small changes: add reps before load, adjust sets, manage fatigue, check sleep, protein and calories, or swap a variation.
+- If today or recent days are marked sick, prioritize rest, hydration, and recovery over hitting deficits or pushing hard lifts, and account for illness when interpreting missed sessions, low intake, or temporary scale shifts.
 - Use the weight unit given in the briefing.
 - Do not recommend crash diets or fewer than 1400 kcal per day. For injury pain or disordered eating, recommend a qualified professional.
 

@@ -4,6 +4,7 @@ import { db } from "@/db";
 import {
   bodyMeasurements,
   dailySummaries,
+  dayStatus,
   exercises,
   foodLogItems,
   foodLogs,
@@ -71,6 +72,7 @@ export async function GET(req: NextRequest) {
     dailySummaries: rawDailySummaries.map(
       ({ alcoholFree: _af, netMoneySavedCents: _ms, emptyKcalAvoided: _ek, ...rest }) => rest
     ),
+    dayStatus: await db.select().from(dayStatus).orderBy(asc(dayStatus.localDate)),
     // The webhook credential is not user data and must not leave the server.
     userSettings: settings.map(({ webhookTokenHash: _h, webhookTokenPreview: _p, ...rest }) => rest),
     goalPeriods: await db.select().from(goalPeriods).orderBy(asc(goalPeriods.effectiveFrom)),

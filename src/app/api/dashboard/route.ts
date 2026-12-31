@@ -3,6 +3,7 @@ import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte } from "drizzl
 import { db } from "@/db";
 import {
   bodyMeasurements,
+  dayStatus,
   foodLogItems,
   foodLogs,
   workouts,
@@ -148,17 +149,22 @@ async function buildDashboard(requestedDate: string | null) {
   const localDate = requestedDate ?? today;
   const goal = await getGoalForDate(localDate);
 
-  const [nutrition, hydration, supplements, bodyComp, lifting] = await Promise.all([
+  const [nutrition, hydration, supplements, bodyComp, lifting, [statusRow]] = await Promise.all([
     loadNutrition(localDate, goal?.targetCalories ?? 2200, goal?.targetProteinG ?? 180),
     getHydrationDay(localDate),
     getSupplementsDay(localDate),
     loadBodyComp(localDate),
     loadLifting(localDate, today),
+    db.select().from(dayStatus).where(eq(dayStatus.localDate, localDate)),
   ]);
 
   return {
     localDate,
     today,
+    dayStatus: {
+      isSick: Boolean(statusRow?.isSick),
+      note: statusRow?.note ?? null,
+    },
     settings: {
       displayName: settings?.displayName ?? "Athlete",
       unitSystem: settings?.unitSystem ?? "imperial",

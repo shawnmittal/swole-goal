@@ -3,6 +3,7 @@ import { db } from "@/db";
 import {
   bodyMeasurements,
   dailySummaries,
+  dayStatus,
   foodLogs,
   goalPeriods,
   waterLogs,
@@ -14,9 +15,10 @@ import { DEFAULT_TARGET_WATER_ML } from "@/lib/hydration";
  * Recomputes and upserts the pre-aggregated daily_summaries row for a given YYYY-MM-DD date.
  */
 export async function recomputeDailySummary(localDate: string) {
-  const [meals, waters, dayWorkouts, dayMeasurements, activeGoals] = await Promise.all([
+  const [meals, waters, [statusRow], dayWorkouts, dayMeasurements, activeGoals] = await Promise.all([
     db.select().from(foodLogs).where(eq(foodLogs.localDate, localDate)),
     db.select().from(waterLogs).where(eq(waterLogs.localDate, localDate)),
+    db.select().from(dayStatus).where(eq(dayStatus.localDate, localDate)),
     db.select().from(workouts).where(eq(workouts.localDate, localDate)),
     db
       .select()
@@ -56,6 +58,7 @@ export async function recomputeDailySummary(localDate: string) {
 
   const waterMl = waters.reduce((sum, w) => sum + (w.amountMl || 0), 0);
   const hitWaterGoal = targetWaterMl > 0 && waterMl >= targetWaterMl;
+  const isSick = Boolean(statusRow?.isSick);
 
   const completedWorkouts = dayWorkouts.filter((w) => Boolean(w.endedAt));
   const workoutCompleted = completedWorkouts.length > 0;
@@ -79,6 +82,7 @@ export async function recomputeDailySummary(localDate: string) {
       hitProteinGoal,
       waterMl,
       hitWaterGoal,
+      isSick,
       alcoholFree: true,
       netMoneySavedCents: 0,
       emptyKcalAvoided: 0,
@@ -100,6 +104,7 @@ export async function recomputeDailySummary(localDate: string) {
         hitProteinGoal,
         waterMl,
         hitWaterGoal,
+        isSick,
         workoutCompleted,
         workoutVolumeKg,
         weightKg: latestMeasurement?.weightKg ?? null,

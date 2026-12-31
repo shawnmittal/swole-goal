@@ -67,6 +67,7 @@ async function getWaterTargetForDate(localDate: string): Promise<number> {
 /**
  * Counts consecutive days meeting the daily hydration goal up to `asOfDate`.
  * If `asOfDate` isn't hit yet, checks if yesterday's streak is still alive.
+ * Days marked as sick bridge the streak without breaking it.
  */
 export async function getHydrationStreak(
   asOfDate: string,
@@ -76,6 +77,7 @@ export async function getHydrationStreak(
     .select({
       localDate: dailySummaries.localDate,
       hitWaterGoal: dailySummaries.hitWaterGoal,
+      isSick: dailySummaries.isSick,
     })
     .from(dailySummaries)
     .where(lte(dailySummaries.localDate, asOfDate))
@@ -83,13 +85,24 @@ export async function getHydrationStreak(
     .limit(365);
 
   const hitDates = new Set(rows.filter((r) => r.hitWaterGoal).map((r) => r.localDate));
+  const sickDates = new Set(rows.filter((r) => r.isSick).map((r) => r.localDate));
   if (asOfHitGoal) hitDates.add(asOfDate);
 
   let cursor = asOfHitGoal ? asOfDate : shiftLocalDate(asOfDate, -1);
   let streak = 0;
-  while (hitDates.has(cursor)) {
-    streak += 1;
-    cursor = shiftLocalDate(cursor, -1);
+  let scanned = 0;
+  while (scanned < 365) {
+    if (hitDates.has(cursor)) {
+      streak += 1;
+      cursor = shiftLocalDate(cursor, -1);
+      scanned += 1;
+    } else if (sickDates.has(cursor)) {
+      // Sick days pause the streak without resetting it.
+      cursor = shiftLocalDate(cursor, -1);
+      scanned += 1;
+    } else {
+      break;
+    }
   }
   return streak;
 }

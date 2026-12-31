@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, gte, inArray, lte } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { supplementLogs, supplements, userSettings, type Supplement } from "@/db/schema";
+import { dayStatus, supplementLogs, supplements, userSettings, type Supplement } from "@/db/schema";
 import {
   SUPPLEMENT_PRESETS,
   SUPPLEMENT_TIMINGS,
@@ -98,6 +98,7 @@ async function getTimezone(): Promise<string | undefined> {
 /**
  * Computes consecutive days up to `asOfDate` where all currently active supplements were taken.
  * If `asOfDate` isn't complete yet, keeps yesterday's streak alive.
+ * Days marked as sick pause the streak without resetting it.
  */
 async function computeSupplementStreak(
   activeIds: string[],
@@ -107,17 +108,30 @@ async function computeSupplementStreak(
   if (activeIds.length === 0) return 0;
 
   const since = shiftLocalDate(asOfDate, -365);
-  const logs = await db
-    .select({ localDate: supplementLogs.localDate, supplementId: supplementLogs.supplementId })
-    .from(supplementLogs)
-    .where(
-      and(
-        inArray(supplementLogs.supplementId, activeIds),
-        gte(supplementLogs.localDate, since),
-        lte(supplementLogs.localDate, asOfDate)
-      )
-    );
+  const [logs, sickRows] = await Promise.all([
+    db
+      .select({ localDate: supplementLogs.localDate, supplementId: supplementLogs.supplementId })
+      .from(supplementLogs)
+      .where(
+        and(
+          inArray(supplementLogs.supplementId, activeIds),
+          gte(supplementLogs.localDate, since),
+          lte(supplementLogs.localDate, asOfDate)
+        )
+      ),
+    db
+      .select({ localDate: dayStatus.localDate })
+      .from(dayStatus)
+      .where(
+        and(
+          eq(dayStatus.isSick, true),
+          gte(dayStatus.localDate, since),
+          lte(dayStatus.localDate, asOfDate)
+        )
+      ),
+  ]);
 
+  const sickDates = new Set(sickRows.map((r) => r.localDate));
   const byDate = new Map<string, Set<string>>();
   for (const row of logs) {
     let set = byDate.get(row.localDate);
@@ -131,9 +145,18 @@ async function computeSupplementStreak(
   const needed = activeIds.length;
   let cursor = asOfComplete ? asOfDate : shiftLocalDate(asOfDate, -1);
   let streak = 0;
-  while ((byDate.get(cursor)?.size ?? 0) >= needed) {
-    streak += 1;
-    cursor = shiftLocalDate(cursor, -1);
+  let scanned = 0;
+  while (scanned < 365) {
+    if ((byDate.get(cursor)?.size ?? 0) >= needed) {
+      streak += 1;
+      cursor = shiftLocalDate(cursor, -1);
+      scanned += 1;
+    } else if (sickDates.has(cursor)) {
+      cursor = shiftLocalDate(cursor, -1);
+      scanned += 1;
+    } else {
+      break;
+    }
   }
   return streak;
 }
@@ -212,20 +235,33 @@ export async function getSupplementAdherence(
   );
   if (activeRows.length === 0) return [];
 
-  const logs = await db
-    .select({ supplementId: supplementLogs.supplementId, localDate: supplementLogs.localDate })
-    .from(supplementLogs)
-    .where(
-      and(
-        inArray(
-          supplementLogs.supplementId,
-          activeRows.map((s) => s.id)
-        ),
-        gte(supplementLogs.localDate, start),
-        lte(supplementLogs.localDate, end)
-      )
-    );
+  const [logs, sickRows] = await Promise.all([
+    db
+      .select({ supplementId: supplementLogs.supplementId, localDate: supplementLogs.localDate })
+      .from(supplementLogs)
+      .where(
+        and(
+          inArray(
+            supplementLogs.supplementId,
+            activeRows.map((s) => s.id)
+          ),
+          gte(supplementLogs.localDate, start),
+          lte(supplementLogs.localDate, end)
+        )
+      ),
+    db
+      .select({ localDate: dayStatus.localDate })
+      .from(dayStatus)
+      .where(
+        and(
+          eq(dayStatus.isSick, true),
+          gte(dayStatus.localDate, start),
+          lte(dayStatus.localDate, end)
+        )
+      ),
+  ]);
 
+  const sickDates = new Set(sickRows.map((r) => r.localDate));
   const datesBySupp = new Map<string, Set<string>>();
   for (const row of logs) {
     let set = datesBySupp.get(row.supplementId);
@@ -239,8 +275,15 @@ export async function getSupplementAdherence(
   return activeRows.map((s) => {
     const createdLocal = getLocalDateString(new Date(s.createdAt), tz);
     const effectiveStart = createdLocal > start && createdLocal <= end ? createdLocal : start;
-    const totalDays = Math.max(1, Math.min(rangeDays, daysBetweenLocalDates(effectiveStart, end) + 1));
+    const rawTotalDays = Math.max(
+      1,
+      Math.min(rangeDays, daysBetweenLocalDates(effectiveStart, end) + 1)
+    );
     const takenDates = datesBySupp.get(s.id);
+    const excusedSickDays = [...sickDates].filter(
+      (d) => d >= effectiveStart && d <= end && !takenDates?.has(d)
+    ).length;
+    const totalDays = Math.max(1, rawTotalDays - excusedSickDays);
     // Count all logged days in the requested window (even if user backfilled before createdAt).
     const takenDays = takenDates?.size ?? 0;
     const denominator = Math.max(totalDays, takenDays);

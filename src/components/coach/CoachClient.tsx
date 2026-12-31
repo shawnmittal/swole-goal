@@ -632,8 +632,11 @@ function ReviewList({ title, icon, items }: { title: string; icon: React.ReactNo
 }
 
 function ContextSummary({ data }: { data: DashboardPayload }) {
-  const { nutrition, hydration, supplements, bodyComp, lifting, settings } = data;
+  const { nutrition, hydration, supplements, bodyComp, lifting, settings, dayStatus } = data;
   const rows: [string, string][] = [
+    ...(dayStatus.isSick
+      ? ([["Status", dayStatus.note ? `Sick (${dayStatus.note})` : "Sick day"]] as [string, string][])
+      : []),
     ["Calories left today", `${nutrition.remainingCalories.toLocaleString()} kcal`],
     ["Protein left today", `${Math.max(0, Math.ceil(nutrition.remainingProteinG))} g`],
     [

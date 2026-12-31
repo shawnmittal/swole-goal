@@ -263,6 +263,7 @@ function bootstrapSchema(sqlite: Database.Database) {
       hit_protein_goal INTEGER NOT NULL DEFAULT 0,
       water_ml INTEGER NOT NULL DEFAULT 0,
       hit_water_goal INTEGER NOT NULL DEFAULT 0,
+      is_sick INTEGER NOT NULL DEFAULT 0,
       alcohol_free INTEGER NOT NULL DEFAULT 1,
       net_money_saved_cents INTEGER NOT NULL DEFAULT 0,
       empty_kcal_avoided INTEGER NOT NULL DEFAULT 0,
@@ -301,6 +302,13 @@ function bootstrapSchema(sqlite: Database.Database) {
     );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_supplement_logs_unique ON supplement_logs(supplement_id, local_date);
     CREATE INDEX IF NOT EXISTS idx_supplement_logs_local_date ON supplement_logs(local_date);
+
+    CREATE TABLE IF NOT EXISTS day_status (
+      local_date TEXT PRIMARY KEY,
+      is_sick INTEGER NOT NULL DEFAULT 0,
+      note TEXT,
+      updated_at TEXT NOT NULL
+    );
 
     CREATE TABLE IF NOT EXISTS ai_jobs (
       id TEXT PRIMARY KEY,
@@ -344,6 +352,7 @@ function bootstrapSchema(sqlite: Database.Database) {
   ensureColumn("goal_periods", "target_water_ml", "INTEGER NOT NULL DEFAULT 2957");
   ensureColumn("daily_summaries", "water_ml", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn("daily_summaries", "hit_water_goal", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn("daily_summaries", "is_sick", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn("food_logs", "image_paths_json", "TEXT");
 
   // Safely ensure at most one active (ended_at IS NULL) workout exists before adding the partial unique index.

@@ -300,6 +300,7 @@ export const dailySummaries = sqliteTable("daily_summaries", {
   hitProteinGoal: integer("hit_protein_goal", { mode: "boolean" }).notNull().default(false),
   waterMl: integer("water_ml").notNull().default(0),
   hitWaterGoal: integer("hit_water_goal", { mode: "boolean" }).notNull().default(false),
+  isSick: integer("is_sick", { mode: "boolean" }).notNull().default(false),
   alcoholFree: integer("alcohol_free", { mode: "boolean" }).notNull().default(true),
   netMoneySavedCents: integer("net_money_saved_cents").notNull().default(0),
   emptyKcalAvoided: integer("empty_kcal_avoided").notNull().default(0),
@@ -348,6 +349,13 @@ export const supplementLogs = sqliteTable(
     index("idx_supplement_logs_local_date").on(table.localDate),
   ]
 );
+
+export const dayStatus = sqliteTable("day_status", {
+  localDate: text("local_date").primaryKey(), // YYYY-MM-DD
+  isSick: integer("is_sick", { mode: "boolean" }).notNull().default(false),
+  note: text("note"),
+  updatedAt: text("updated_at").notNull(),
+});
 
 export const aiJobs = sqliteTable("ai_jobs", {
   id: text("id").primaryKey(),
@@ -400,6 +408,7 @@ export type WaterLog = typeof waterLogs.$inferSelect;
 export type Supplement = typeof supplements.$inferSelect;
 export type SupplementLog = typeof supplementLogs.$inferSelect;
 export type DailySummary = typeof dailySummaries.$inferSelect;
+export type DayStatus = typeof dayStatus.$inferSelect;
 export type AiJob = typeof aiJobs.$inferSelect;
 export type MealAnalysisJob = typeof mealAnalysisJobs.$inferSelect;
 export type AiCoachMessage = typeof aiCoachMessages.$inferSelect;

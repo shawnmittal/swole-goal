@@ -602,7 +602,7 @@ export async function computeAdaptiveTdee(): Promise<AdaptiveTdeeResult> {
 
   const [goals, days, measurements] = await Promise.all([
     db.select().from(goalPeriods).orderBy(asc(goalPeriods.effectiveFrom), asc(goalPeriods.createdAt)),
-    // Today is still in progress, so intake uses the 14 completed days before it.
+    // Today is still in progress, so intake uses the 14 completed non-sick days before it.
     db
       .select({ calories: dailySummaries.calories })
       .from(dailySummaries)
@@ -610,7 +610,8 @@ export async function computeAdaptiveTdee(): Promise<AdaptiveTdeeResult> {
         and(
           gte(dailySummaries.localDate, windowStart),
           lte(dailySummaries.localDate, windowEnd),
-          gte(dailySummaries.calories, TDEE_MIN_COMPLETE_DAY_KCAL)
+          gte(dailySummaries.calories, TDEE_MIN_COMPLETE_DAY_KCAL),
+          eq(dailySummaries.isSick, false)
         )
       ),
     // One extra week before the window so trend can start from a baseline weigh-in just before it.

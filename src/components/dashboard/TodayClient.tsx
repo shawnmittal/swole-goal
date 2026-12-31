@@ -19,6 +19,7 @@ import {
   Scale,
   Settings2,
   Sparkles,
+  Thermometer,
   Trash2,
   Trophy,
   Utensils,
@@ -33,6 +34,7 @@ import {
   Badge,
   Button,
   Card,
+  Input,
   ProgressBar,
 } from "@/components/ui/primitives";
 import {
@@ -209,34 +211,52 @@ export function TodayClient() {
           </h1>
           <p className="mt-0.5 text-sm text-zinc-400">{longDate(data.localDate)}</p>
         </div>
-        <div className="flex items-center gap-1 rounded-xl border border-zinc-800 bg-zinc-900/70 p-1">
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Previous day"
-            onClick={() => goToDate(shiftLocalDate(shownDate, -1))}
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </Button>
-          <Button
-            variant="ghost"
-            className="min-w-24"
-            aria-label="Go to today"
-            onClick={() => setSelectedDate(null)}
-          >
-            {shownDate === data.today ? "Today" : formatShortDate(shownDate)}
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Next day"
-            disabled={shownDate >= data.today}
-            onClick={() => goToDate(shiftLocalDate(shownDate, 1))}
-          >
-            <ChevronRight className="h-4 w-4" />
-          </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <SickDayToggle
+            localDate={data.localDate}
+            isSick={data.dayStatus.isSick}
+            note={data.dayStatus.note}
+            onChanged={notifyDataChanged}
+          />
+          <div className="flex items-center gap-1 rounded-xl border border-zinc-800 bg-zinc-900/70 p-1">
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Previous day"
+              onClick={() => goToDate(shiftLocalDate(shownDate, -1))}
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              className="min-w-24"
+              aria-label="Go to today"
+              onClick={() => setSelectedDate(null)}
+            >
+              {shownDate === data.today ? "Today" : formatShortDate(shownDate)}
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Next day"
+              disabled={shownDate >= data.today}
+              onClick={() => goToDate(shiftLocalDate(shownDate, 1))}
+            >
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
         </div>
       </div>
+
+      {data.dayStatus.isSick && (
+        <SickDayBanner
+          key={data.localDate}
+          localDate={data.localDate}
+          isToday={isToday}
+          initialNote={data.dayStatus.note ?? ""}
+          onChanged={notifyDataChanged}
+        />
+      )}
 
       {error && (
         <p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-300">
@@ -306,6 +326,151 @@ export function TodayClient() {
           />
         </div>
       </div>
+    </div>
+  );
+}
+
+function SickDayToggle({
+  localDate,
+  isSick,
+  note,
+  onChanged,
+}: {
+  localDate: string;
+  isSick: boolean;
+  note: string | null;
+  onChanged: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+
+  const toggle = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/day-status/${encodeURIComponent(localDate)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isSick: !isSick, note: !isSick ? note : null }),
+      });
+      if (res.ok) onChanged();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={toggle}
+      aria-pressed={isSick}
+      className={cn(
+        "inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition active:scale-[0.98] disabled:opacity-50",
+        isSick
+          ? "border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/20"
+          : "border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+      )}
+    >
+      <Thermometer className="h-3.5 w-3.5" />
+      {isSick ? "Sick day" : "Mark sick"}
+    </button>
+  );
+}
+
+function SickDayBanner({
+  localDate,
+  isToday,
+  initialNote,
+  onChanged,
+}: {
+  localDate: string;
+  isToday: boolean;
+  initialNote: string;
+  onChanged: () => void;
+}) {
+  const [note, setNote] = useState(initialNote);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const saveStatus = async (nextIsSick: boolean, nextNote: string) => {
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/day-status/${encodeURIComponent(localDate)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isSick: nextIsSick, note: nextNote.trim() || null }),
+      });
+      if (!res.ok) throw new Error(await errorMessage(res, "Couldn't update sick day status."));
+      if (nextIsSick) {
+        setSaved(true);
+        setTimeout(() => setSaved(false), 2000);
+      }
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't update sick day status.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="rounded-2xl border border-amber-500/35 bg-amber-500/10 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex items-start gap-2.5">
+          <Thermometer className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
+          <div>
+            <p className="text-sm font-semibold text-zinc-100">
+              {isToday ? "Marked as a sick day — rest up" : "Marked as a sick day"}
+            </p>
+            <p className="mt-0.5 text-xs text-amber-200">
+              Hydration &amp; supplement streaks are paused, today is excluded from Adaptive TDEE, and
+              AI Coach knows you&apos;re recovering.
+            </p>
+          </div>
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={saving}
+          onClick={() => void saveStatus(false, "")}
+        >
+          Clear sick day
+        </Button>
+      </div>
+      <form
+        className="mt-3 flex flex-col gap-2 sm:flex-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void saveStatus(true, note);
+        }}
+      >
+        <Input
+          value={note}
+          maxLength={300}
+          onChange={(e) => {
+            setNote(e.target.value);
+            if (saved) setSaved(false);
+          }}
+          placeholder="Optional note (e.g. head cold, sore throat, taking a rest day)"
+          className="h-9 flex-1 text-xs"
+        />
+        <Button
+          type="submit"
+          size="sm"
+          variant="secondary"
+          disabled={saving || note.trim() === initialNote.trim()}
+          className="h-9 shrink-0"
+        >
+          {saved ? "Saved" : saving ? "Saving…" : "Save note"}
+        </Button>
+      </form>
+      {error && (
+        <p role="alert" className="mt-2 text-xs text-rose-400">
+          {error}
+        </p>
+      )}
     </div>
   );
 }
@@ -963,6 +1128,11 @@ function LiftingCard({
 
       {!collapsed && (
         <>
+          {data.dayStatus.isSick && (
+            <div className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+              Rest day recommended while sick — your plan picks right back up when you&apos;re ready.
+            </div>
+          )}
           {activeUnfinishedWorkout && (
             <Link
               href="/lift"
